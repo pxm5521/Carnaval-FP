@@ -230,6 +230,15 @@ function podeLer(ref) {
     return false;
   }
 
+  // /pedidos: a encomenda de peles e adesivos tem dinheiro dentro. Mesmo
+  // desenho de /financeiro — cada um lê o próprio documento, só o admin lista
+  // a coleção inteira.
+  if (ref.name.endsWith("/pedidos")) {
+    if (ehAdminNoMock()) return true;
+    if (ref.__type === "doc") return !!u && ref.id === u.uid;
+    return false;
+  }
+
   // /pagamentos (da edição ou a raiz do formato antigo): o admin lê os de
   // todos; quem não é admin só consegue ler filtrando pelo próprio uid — é o
   // que a regra do Firestore exige, e é o erro que apareceria em produção se o

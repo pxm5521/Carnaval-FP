@@ -39,7 +39,7 @@ O cadastro não exige confirmação por e-mail — assim que a pessoa cria o log
 
 ### 1.3 — Publicar as regras de segurança
 
-O arquivo `firestore.rules` (incluído neste pacote) já contém as regras corretas: qualquer pessoa logada pode ver a lista de batuqueiros e a presença de todos, mas só quem tem permissão marca presença; celular, data de nascimento, os pagamentos individuais e o financeiro de cada carnaval (valor pago, forma de pagamento e isenção) só o dono e a organização leem; só o dono de um cadastro (ou um admin) pode editá-lo; e só admins mexem em edições, posições, ensaios, músicas, preços ou concedem acessos; cada pessoa grava o próprio registro de acesso ao site, que só a organização lê. Uma edição encerrada fica travada até para o admin.
+O arquivo `firestore.rules` (incluído neste pacote) já contém as regras corretas: qualquer pessoa logada pode ver a lista de batuqueiros e a presença de todos, mas só quem tem permissão marca presença; celular, data de nascimento, os pagamentos individuais e o financeiro de cada carnaval (valor pago, forma de pagamento e isenção) só o dono e a organização leem; só o dono de um cadastro (ou um admin) pode editá-lo; e só admins mexem em edições, posições, ensaios, músicas, preços ou concedem acessos; cada pessoa grava o próprio registro de acesso ao site, que só a organização lê; e a encomenda de pele e adesivo de cada um é lida só pelo dono e pela organização. Uma edição encerrada fica travada até para o admin.
 
 > **Sempre que este arquivo mudar numa atualização do site, republique as regras.** É um passo separado de subir o código no GitHub — se esquecer, o site publica normalmente mas algumas ações passam a dar erro de permissão.
 
@@ -493,6 +493,19 @@ A **própria pessoa** remove: na área dela, cada lançamento tem um botão **Re
 **Por que às vezes aparece "Carregando..." por um instante ao entrar?** Porque o site espera os dados chegarem antes de decidir o que mostrar. Parece um detalhe, mas é proteção: antes ele afirmava "você ainda não confirmou a inscrição" enquanto as inscrições ainda estavam a caminho, e quem já tinha respondido via a tela de confirmação piscar por cerca de um segundo a cada login. Quem clicasse ali naquele instante reescrevia a própria inscrição por cima — zerando forma de pagamento e valor já pago. Hoje isso não acontece por dois motivos: a tela só aparece depois que os dados chegaram e, mesmo que aparecesse, confirmar a inscrição de quem já está inscrito só atualiza posição, camisa e "vai tocar", sem tocar em dinheiro.
 
 **Mudei a data de um ensaio. Preciso avisar alguém?** Não. A data grava sozinha assim que você troca, e a tabela de presença dos batuqueiros muda na mesma hora, sem ninguém precisar recarregar o site. Não existe botão de salvar nessa tela — se existisse, seria fácil trocar a data, ver o campo com a data nova e sair achando que salvou.
+
+**Como funciona a encomenda de peles e adesivos?** Painel admin → **Peles e adesivos**. A tela tem quatro partes:
+
+1. **Catálogo** — cada linha é um item que o batuqueiro pode pedir: tipo (Pele, Adesivo ou Outro), instrumento, tamanho e preço. Alterar um campo grava na hora, sem botão de salvar. Item que saiu de linha: desligue **À venda** em vez de remover — removendo, quem já pediu perde aquela linha do pedido.
+2. **Arte e aviso** — o JPG que aparece na caixa do batuqueiro (pode ser mais de um: a arte da pele e a do adesivo) e um texto livre com prazo, local de retirada, o que for.
+3. **Abrir / encerrar a encomenda** — enquanto aberta, a caixa aparece na área do batuqueiro e cada um muda o próprio pedido. Encerrada, quem já pediu continua vendo o que pediu, sem poder mexer, e quem não respondeu deixa de ver a caixa. Não dá para abrir sem nenhum item no catálogo.
+4. **O que encomendar e pedido de cada um** — a soma por item (a lista que vai para o fornecedor), quanto é no total, quem pagou, quem recebeu e quem ainda não respondeu. O botão **Baixar Excel** gera as duas abas: "Encomendar" e "Por pessoa".
+
+Do lado do batuqueiro, a caixa fica na área dele, abaixo do pagamento da anuidade: responde **Sim** ou **Não**, escolhe a quantidade de cada item, vê o total somado na hora, tem a **mesma chave Pix da anuidade** ali do lado e marca se já pagou e se já recebeu. A organização confere e também marca pelo painel — a tela guarda quem marcou a entrega e quando.
+
+O pedido fica em `/edicoes/{id}/pedidos/{uid}`, lido só pelo dono e pela organização (mesmo desenho do financeiro, porque envolve dinheiro). O catálogo fica em `/edicoes/{id}/loja`, lido por qualquer pessoa com cadastro — é lista de preço. Os dois são por carnaval: o ano que vem começa com catálogo em branco, sem herdar preço velho.
+
+> **Isso entrou no aviso de privacidade do rodapé.** O que a pessoa pediu, se pagou e se recebeu é visto por ela e pela organização, como os pagamentos da anuidade.
 
 **Como vejo quantas pessoas usam o site?** Painel admin → **Acesso ao site**. A tela mostra, mês a mês: quantas pessoas entraram, quantos dias de uso somados, que porcentagem da bateria inscrita isso representa, a lista de quem entrou (com o último acesso) e — a parte que decide alguma coisa — **quem está inscrito neste carnaval e não entrou no mês**. Essas são as pessoas que precisam ser avisadas no ensaio ou no grupo, porque o aviso publicado no site não chegou nelas.
 

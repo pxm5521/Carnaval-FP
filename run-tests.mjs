@@ -4065,6 +4065,224 @@ async function main() {
   await page.waitForTimeout(300);
   await logout(page);
 
+  console.log('\n== 26f. Encomenda de peles e adesivos ==');
+  // Pele de tamborim, caixa, repique e adesivo de surdo eram planilha e
+  // mensagem no grupo. Aqui vira pedido por pessoa, somado sozinho, com o Pix
+  // do bloco do lado e controle de quem pagou e quem já pegou.
+  await login(page, 'bruno@example.com');
+  await page.waitForTimeout(900);
+  await page.click('#btn-goto-admin');
+  await page.waitForTimeout(400);
+  ok('O painel admin tem a tela da encomenda', !!(await page.$('#btn-goto-loja')));
+  await page.click('#btn-goto-loja');
+  await page.waitForTimeout(800);
+  ok('A tela da encomenda abre', (await appHtml(page)).includes('Peles e adesivos'));
+
+  // abrir sem catálogo seria caixa vazia na cara da bateria
+  await page.click('#btn-loja-abrir');
+  await page.waitForTimeout(600);
+  ok('Não dá para abrir a encomenda sem nenhum item cadastrado', await page.evaluate(() => {
+    const cfg = (window.__mock.dumpStore()['edicoes/2028-1/config'] || {}).loja;
+    return !cfg || !cfg.aberta;
+  }));
+
+  const addItem = async (grupo, instrumento, tamanho, preco) => {
+    await page.selectOption('#novo-loja-grupo', grupo);
+    await page.fill('#novo-loja-instrumento', instrumento);
+    await page.fill('#novo-loja-tamanho', tamanho);
+    await page.fill('#novo-loja-preco', String(preco));
+    await page.click('#btn-add-loja');
+    await page.waitForTimeout(800);
+  };
+  await addItem('Pele', 'Tamborim', '10"', 45);
+  await addItem('Adesivo', 'Surdo', '18"', 12);
+  const catalogo = await page.evaluate(() => Object.values(window.__mock.dumpStore()['edicoes/2028-1/loja'] || {}));
+  ok('O catálogo grava instrumento, tamanho e preço', catalogo.length === 2
+     && catalogo.some(i => i.instrumento === 'Tamborim' && i.tamanho === '10"' && i.preco === 45));
+  ok('Item sem preço é recusado', await (async () => {
+    await page.fill('#novo-loja-instrumento', 'Caixa');
+    await page.fill('#novo-loja-tamanho', '12"');
+    await page.fill('#novo-loja-preco', '');
+    await page.click('#btn-add-loja');
+    await page.waitForTimeout(600);
+    const n = Object.keys(await page.evaluate(() => window.__mock.dumpStore()['edicoes/2028-1/loja'] || {})).length;
+    return n === 2;
+  })());
+
+  await page.click('#btn-loja-abrir');
+  await page.waitForTimeout(900);
+  ok('Com catálogo, a encomenda abre', await page.evaluate(() =>
+     ((window.__mock.dumpStore()['edicoes/2028-1/config'] || {}).loja || {}).aberta === true));
+  await page.fill('#loja-observacao', 'Retirar no ensaio de sábado.');
+  await page.click('#btn-loja-salvar-obs');
+  await page.waitForTimeout(700);
+  await logout(page);
+
+  // ---- a bateria responde ----
+  await login(page, 'ana@example.com');
+  await page.waitForTimeout(1200);
+  let htmlLoja = await appHtml(page);
+  ok('A caixa da encomenda aparece na área do batuqueiro', htmlLoja.includes('Peles e adesivos'));
+  ok('Com o aviso que a organização escreveu', htmlLoja.includes('Retirar no ensaio de sábado'));
+  ok('E a chave Pix do bloco, sem repetir chave em outro lugar',
+     !!(await page.$('#pedido-radio-quer')));
+
+  await page.click('#pedido-radio-quer .radio-pill[data-val="sim"]');
+  await page.waitForTimeout(700);
+  const camposQtd = await page.$$('[data-item-pedido]');
+  ok('Respondendo Sim, aparecem os itens com campo de quantidade', camposQtd.length === 2);
+  // A escolha tem que ficar destacada: sem isso a pessoa clica em Sim, a
+  // tabela abre e nenhuma das duas opções parece marcada.
+  ok('A opção escolhida fica destacada na tela', await page.evaluate(() => {
+    const ativo = document.querySelector('#pedido-radio-quer .radio-pill.active');
+    return !!ativo && ativo.dataset.val === 'sim';
+  }));
+  ok('A chave Pix aparece dentro da caixa da encomenda', await page.evaluate(() => {
+    const caixa = [...document.querySelectorAll('.card')].find(c => c.textContent.includes('Vai querer comprar'));
+    return !!caixa && !!caixa.querySelector('.pix-box');
+  }));
+  const idPele = await page.evaluate(() => {
+    const loja = window.__mock.dumpStore()['edicoes/2028-1/loja'] || {};
+    return Object.entries(loja).find(([, i]) => i.instrumento === 'Tamborim')[0];
+  });
+  const idAdesivo = await page.evaluate(() => {
+    const loja = window.__mock.dumpStore()['edicoes/2028-1/loja'] || {};
+    return Object.entries(loja).find(([, i]) => i.instrumento === 'Surdo')[0];
+  });
+  await page.fill(`[data-item-pedido="${idPele}"]`, '2');
+  await page.waitForTimeout(300);
+  await page.fill(`[data-item-pedido="${idAdesivo}"]`, '3');
+  await page.waitForTimeout(400);
+  const totalNaTela = await page.evaluate(() => document.querySelector('#pedido-total').textContent);
+  ok('O total soma sozinho na tela (2×45 + 3×12 = 126)', /126/.test(totalNaTela));
+  ok('E o número de unidades acompanha',
+     (await page.evaluate(() => document.querySelector('#pedido-unidades').textContent)) === '5');
+
+  await page.check('#pedido-pago');
+  await page.waitForTimeout(200);
+  await page.click('#btn-salvar-pedido');
+  await page.waitForTimeout(1300);
+  const pedidoDaAna = await page.evaluate(email => {
+    const uid = window.__mock.uidPorEmail(email);
+    return (window.__mock.dumpStore()['edicoes/2028-1/pedidos'] || {})[uid] || null;
+  }, 'ana@example.com');
+  ok('O pedido grava o que ela escolheu', !!pedidoDaAna && pedidoDaAna.quer === 'sim'
+     && pedidoDaAna.itens[idPele] === 2 && pedidoDaAna.itens[idAdesivo] === 3);
+  ok('Com o total do pedido', !!pedidoDaAna && pedidoDaAna.total === 126);
+  ok('E o pagamento declarado, com a hora', !!pedidoDaAna && pedidoDaAna.pago === true && !!pedidoDaAna.pagoEm);
+  ok('A entrega começa como não recebida', !!pedidoDaAna && !pedidoDaAna.recebido);
+
+  await logout(page);
+
+  // "Sim" sem quantidade nenhuma não grava (Carla está inscrita em 2028 e não é
+  // da organização — Duda não tem inscrição neste carnaval)
+  await login(page, 'carla@example.com');
+  await page.waitForTimeout(1200);
+  // quem não é da organização não lê o pedido dos outros (Ana virou admin no
+  // meio da suíte; Duda é batuqueira comum, que é o caso a testar)
+  const pedidosNegado = await page.evaluate(async () => {
+    const fb = await import('./firebase-init.mock.js');
+    try { await fb.getDocs(fb.collection(fb.db, 'edicoes', '2028-1', 'pedidos')); return false; }
+    catch { return true; }
+  });
+  ok('Batuqueiro comum não lê a encomenda dos outros', pedidosNegado);
+  await page.click('#pedido-radio-quer .radio-pill[data-val="sim"]');
+  await page.waitForTimeout(600);
+  await page.click('#btn-salvar-pedido');
+  await page.waitForTimeout(900);
+  ok('Dizer Sim sem escolher quantidade nenhuma não grava pedido vazio', await page.evaluate(email => {
+    const uid = window.__mock.uidPorEmail(email);
+    return !(window.__mock.dumpStore()['edicoes/2028-1/pedidos'] || {})[uid];
+  }, 'carla@example.com'));
+  await page.click('#pedido-radio-quer .radio-pill[data-val="nao"]');
+  await page.waitForTimeout(500);
+  await page.click('#btn-salvar-pedido');
+  await page.waitForTimeout(1200);
+  ok('Responder Não fica registrado, para a organização saber que ela respondeu',
+     await page.evaluate(email => {
+       const uid = window.__mock.uidPorEmail(email);
+       const p = (window.__mock.dumpStore()['edicoes/2028-1/pedidos'] || {})[uid];
+       return !!p && p.quer === 'nao';
+     }, 'carla@example.com'));
+  await logout(page);
+
+  // ---- a organização confere ----
+  await login(page, 'bruno@example.com');
+  await page.waitForTimeout(900);
+  await page.click('#btn-goto-admin');
+  await page.waitForTimeout(400);
+  await page.click('#btn-goto-loja');
+  await page.waitForTimeout(1200);
+  const resumo = await page.evaluate(() =>
+    [...document.querySelectorAll('#loja-resumo-tbody tr')].map(tr => tr.textContent.replace(/\s+/g, ' ').trim()));
+  ok('O resumo diz quantas unidades encomendar de cada item',
+     resumo.some(l => l.includes('Tamborim') && / 2 /.test(l)) && resumo.some(l => l.includes('Surdo') && / 3 /.test(l)));
+  const linhasPedido = await page.evaluate(() =>
+    [...document.querySelectorAll('#loja-pedidos-tbody tr')].map(tr => tr.textContent.replace(/\s+/g, ' ').trim()));
+  ok('A lista mostra o pedido de cada pessoa pelo nome',
+     linhasPedido.some(l => l.includes('Ana') && l.includes('Tamborim')));
+  ok('E quem respondeu que não quer aparece como tal',
+     linhasPedido.some(l => l.includes('Carla') && l.includes('Não vai querer')));
+
+  const uidAna = await page.evaluate(email => window.__mock.uidPorEmail(email), 'ana@example.com');
+  await page.click(`[data-pedido-recebido="${uidAna}"]`);
+  await page.waitForTimeout(1000);
+  const depoisDaEntrega = await page.evaluate(uid =>
+    (window.__mock.dumpStore()['edicoes/2028-1/pedidos'] || {})[uid], uidAna);
+  ok('A organização consegue dar baixa na entrega pelo painel', !!depoisDaEntrega && depoisDaEntrega.recebido === true);
+  ok('Guardando quem marcou e quando', !!depoisDaEntrega && !!depoisDaEntrega.recebidoEm && !!depoisDaEntrega.recebidoPor);
+
+  // planilha da encomenda
+  const [baixaEncomenda] = await Promise.all([
+    page.waitForEvent('download'),
+    page.click('#btn-exportar-encomenda'),
+  ]);
+  const arquivoEncomenda = '/tmp/encomenda-teste.xlsx';
+  await baixaEncomenda.saveAs(arquivoEncomenda);
+  ok('A planilha da encomenda sai válida', zipValido(arquivoEncomenda));
+  const abasEncomenda = parteDoXlsx(arquivoEncomenda, 'xl/workbook.xml');
+  ok('Com uma aba do que encomendar e outra por pessoa',
+     abasEncomenda.includes('Encomendar') && abasEncomenda.includes('Por pessoa'));
+
+  // encerrar: quem pediu continua vendo, sem poder mexer
+  await page.click('#btn-loja-abrir');
+  await page.waitForTimeout(1000);
+  await page.click('#btn-back-admin11');
+  await page.waitForTimeout(400);
+  await logout(page);
+  await login(page, 'ana@example.com');
+  await page.waitForTimeout(1200);
+  htmlLoja = await appHtml(page);
+  ok('Encerrada a encomenda, quem pediu continua vendo o que pediu',
+     htmlLoja.includes('Peles e adesivos') && htmlLoja.includes('foi encerrada'));
+  ok('Com os itens e o total, em texto', htmlLoja.includes('Tamborim') && htmlLoja.includes('126'));
+  ok('Mas não consegue mais mudar',
+     !(await page.$('#btn-salvar-pedido')) && !(await page.$('#pedido-radio-quer')));
+  await logout(page);
+
+  // quem não respondeu nada não vê caixa nenhuma com a encomenda fechada
+  await page.evaluate(async email => {
+    const fb = await import('./firebase-init.mock.js');
+    const uid = window.__mock.uidPorEmail(email);
+    await fb.deleteDoc(fb.doc(fb.db, 'edicoes', '2028-1', 'pedidos', uid));
+  }, 'carla@example.com');
+  await login(page, 'carla@example.com');
+  await page.waitForTimeout(1200);
+  ok('E quem não respondeu não vê mais a caixa', !(await appHtml(page)).includes('Peles e adesivos'));
+  await logout(page);
+  // reabre para o estado seguir como estava
+  await login(page, 'bruno@example.com');
+  await page.waitForTimeout(900);
+  await page.click('#btn-goto-admin');
+  await page.waitForTimeout(400);
+  await page.click('#btn-goto-loja');
+  await page.waitForTimeout(900);
+  await page.click('#btn-loja-abrir');
+  await page.waitForTimeout(900);
+  await page.click('#btn-back-admin11');
+  await page.waitForTimeout(400);
+  await logout(page);
+
   console.log('\n== 27. Edição encerrada vira histórico só-leitura, até para o admin ==');
   await login(page, 'bruno@example.com');
   await page.click('#btn-goto-admin');

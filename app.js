@@ -130,6 +130,16 @@ const P = {
   // pessoa (e não um só por mês, com todo mundo dentro) por dois motivos: a
   // regra do Firestore consegue dizer "cada um escreve o seu", e 90 pessoas
   // entrando na mesma noite de ensaio não disputam a escrita do mesmo papel.
+  // Encomenda de peles e adesivos daquele carnaval. O catálogo (o que está à
+  // venda, com tamanho e preço) é lido por qualquer pessoa logada — é a lista de
+  // preços. Já o PEDIDO de cada um envolve dinheiro, então fica numa coleção
+  // própria, lida só pelo dono e pela organização, pelo mesmo motivo de
+  // /financeiro: regra do Firestore filtra documento, não campo.
+  loja:       (eid)       => collection(db, "edicoes", eid, "loja"),
+  lojaItem:   (eid, id)   => doc(db, "edicoes", eid, "loja", id),
+  lojaConfig: (eid)       => doc(db, "edicoes", eid, "config", "loja"),
+  pedidos:    (eid)       => collection(db, "edicoes", eid, "pedidos"),
+  pedido:     (eid, uid)  => doc(db, "edicoes", eid, "pedidos", uid),
   acessos:    (mes)       => collection(db, "metricas", mes, "acessos"),
   acesso:     (mes, uid)  => doc(db, "metricas", mes, "acessos", uid),
 };
@@ -166,6 +176,15 @@ let myPagamentos = [];      // só os pagamentos do próprio usuário logado, na
    O admin recebe a coleção inteira; quem não é admin recebe só o próprio
    documento, que é o que as regras permitem ler. */
 let financeiroCache = {};
+/* Encomenda de peles e adesivos da edição em contexto.
+   lojaCache: o catálogo (o que está à venda, com tamanho e preço).
+   lojaConfigCache: a arte, o aviso e se a encomenda está aberta.
+   pedidosCache: uid -> pedido. O admin recebe a coleção inteira; quem não é
+   admin recebe só o próprio documento, que é o que as regras deixam ler. */
+let lojaCache = [];
+let lojaConfigCache = null;
+let pedidosCache = {};
+let pedidosListenerPara = "";
 /* Células de presença com gravação em andamento, para o segundo clique não
    recalcular o novo valor em cima de um cache que ainda não voltou. */
 const presencasEmVoo = new Set();
@@ -186,7 +205,7 @@ let wikiCarregando = false;
 let wikiMidiasCache = {};
 let wikiMidiasCarregando = false;
 const unsub = { myPessoa: null, pessoas: null, edicoes: null, meuContato: null, contatos: null, wiki: null };
-const unsubEd = { inscricoes: null, posicoes: null, ensaios: null, musicas: null, precos: null, presencas: null, myPagamentos: null };
+const unsubEd = { inscricoes: null, posicoes: null, ensaios: null, musicas: null, precos: null, presencas: null, myPagamentos: null, financeiro: null, loja: null, lojaConfig: null, pedidos: null };
 let edicaoListenersFor = null;  // id da edição para a qual os listeners acima estão ativos
 /* Quais listeners da edição já entregaram o primeiro resultado. Enquanto não
    entregaram, os caches estão vazios porque ainda não carregaram — e não porque
@@ -235,6 +254,9 @@ const session = {
   wikiFotoAberta: null,       // { verbeteId, midiaId } da foto aberta em tela cheia
   videosBusca: "",
   videosTodos: false,         // na tela de vídeos, mostrar também outros carnavais
+  pedidoDraft: null,          // rascunho da encomenda de peles e adesivos
+  pedidoSalvando: false,
+  lojaSubindoArte: false,
   acessosMes: null,           // "aaaa-mm" escolhido na tela de acessos
   acessos: null,              // { mes, linhas } carregado sob demanda
   acessosBusy: false,
@@ -572,6 +594,9 @@ function limparEstadoDeSessao() {
     historicoBusy: false,
     videosBusca: "",
     videosTodos: false,
+    pedidoDraft: null,
+    pedidoSalvando: false,
+    lojaSubindoArte: false,
     acessosMes: null,
     acessos: null,
     acessosBusy: false,
@@ -613,6 +638,7 @@ function limparEstadoDeSessao() {
 function limparCachesDaEdicao() {
   inscricoesCache = []; posicoesCache = []; ensaiosCache = []; musicasCache = [];
   precosCache = null; presencasCache = {}; myPagamentos = []; financeiroCache = {};
+  lojaCache = []; lojaConfigCache = null; pedidosCache = {};
 }
 
 function onErr(label) {
@@ -635,6 +661,7 @@ function setupUserListeners(uid) {
     // tudo zerado ("0 inscritos", "0 posições") e não se corrigia sozinho.
     ensureEdicaoListeners();
     ensureFinanceiroListener();
+    ensurePedidosListener();
     renderExterno();
   }, onErr("perfil"));
 
@@ -670,6 +697,7 @@ function teardownUserListeners() {
 function teardownEdicaoListeners() {
   Object.keys(unsubEd).forEach(k => { if (unsubEd[k]) { unsubEd[k](); unsubEd[k] = null; } });
   financeiroListenerPara = "";
+  pedidosListenerPara = "";
 }
 
 /* Listener do financeiro da edição. Fica separado dos outros porque depende de
@@ -702,6 +730,32 @@ function ensureFinanceiroListener() {
   }
 }
 
+/* Mesmo desenho do financeiro: o admin escuta a coleção inteira, o batuqueiro só
+   o próprio pedido. A chave inclui o papel porque alguém pode ganhar (ou perder)
+   acesso de admin no meio da sessão, e o listener precisa ser trocado. */
+function ensurePedidosListener() {
+  const eid = edicaoCtxId();
+  const chave = !eid || !fbUser ? "" : `${eid}|${souAdmin() ? "admin" : "dono"}`;
+  if (chave === pedidosListenerPara) return;
+  if (unsubEd.pedidos) { unsubEd.pedidos(); unsubEd.pedidos = null; }
+  pedidosListenerPara = chave;
+  pedidosCache = {};
+  if (!chave) { renderExterno(); return; }
+  if (souAdmin()) {
+    unsubEd.pedidos = onSnapshot(P.pedidos(eid), snap => {
+      const novo = {};
+      snap.docs.forEach(d => { novo[d.id] = d.data(); });
+      pedidosCache = novo;
+      renderExterno();
+    }, onErr("encomendas da bateria"));
+  } else {
+    unsubEd.pedidos = onSnapshot(P.pedido(eid, fbUser.uid), snap => {
+      pedidosCache = { [fbUser.uid]: snap.exists() ? snap.data() : null };
+      renderExterno();
+    }, onErr("minha encomenda"));
+  }
+}
+
 /* (Re)liga os listeners das subcoleções da edição em contexto. Chamado sempre que
    a lista de edições muda ou que o admin troca a edição que está olhando. */
 function ensureEdicaoListeners() {
@@ -729,6 +783,18 @@ function ensureEdicaoListeners() {
   }, onErr("inscrições"));
 
   ensureFinanceiroListener();
+  ensurePedidosListener();
+
+  unsubEd.loja = onSnapshot(P.loja(eid), snap => {
+    lojaCache = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => (Number(a.ordem) || 0) - (Number(b.ordem) || 0));
+    renderExterno();
+  }, onErr("peles e adesivos"));
+
+  unsubEd.lojaConfig = onSnapshot(P.lojaConfig(eid), snap => {
+    lojaConfigCache = snap.exists() ? snap.data() : null;
+    renderExterno();
+  }, onErr("configuração da encomenda"));
 
   unsubEd.posicoes = onSnapshot(P.posicoes(eid), snap => {
     posicoesCache = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -784,6 +850,9 @@ function ensureEdicaoListeners() {
    pessoa que não pagou nada nele. */
 function limparEstadoDaEdicao() {
   session.posicoesDraft = null; session.musicasDraft = null;
+  // A encomenda é de um carnaval: o rascunho não pode atravessar a troca de
+  // edição, senão o pedido do ano passado seria salvo no ano novo.
+  session.pedidoDraft = null; session.pedidoSalvando = false;
   session.ensaioMusicasAberto = null; session.ensaioMusicasDraft = null;
   session.adminEditingUser = null;
   session.editingMyData = false;
@@ -1315,7 +1384,7 @@ function go(view, extra = {}) {
 /* ============================================================
    RENDER — roteador principal
    ============================================================ */
-const VIEWS_ADMIN = ["admin", "admin-edicoes", "admin-historico", "admin-precos", "admin-ensaios", "admin-relatorio", "admin-posicoes", "admin-musicas", "admin-pessoas", "admin-repertorio-historico", "admin-acessos"];
+const VIEWS_ADMIN = ["admin", "admin-edicoes", "admin-historico", "admin-precos", "admin-ensaios", "admin-relatorio", "admin-posicoes", "admin-musicas", "admin-pessoas", "admin-repertorio-historico", "admin-acessos", "admin-loja"];
 
 /* ============================================================
    REDESENHO POR DADOS QUE CHEGAM DE FORA
@@ -1471,6 +1540,7 @@ function render() {
       else if (session.view === "admin-musicas") html = viewAdminMusicas();
       else if (session.view === "admin-repertorio-historico") html = viewAdminRepertorioHistorico();
       else if (session.view === "admin-acessos") html = viewAdminAcessos();
+      else if (session.view === "admin-loja") html = viewAdminLoja();
       else if (session.view === "admin-pessoas") html = viewAdminPessoas();
       // Estas duas esperas existem para NÃO afirmar coisa errada enquanto os
       // dados ainda estão chegando. Sem elas, quem já respondeu tudo via, por
@@ -1502,9 +1572,9 @@ function rodape() {
     <div class="wrap">
       <h3>Privacidade</h3>
       <div class="rodape-blocos">
-      <p><b>O que é guardado:</b> nome, apelido, e-mail, celular e data de nascimento; e, a cada carnaval, sua posição, tamanho de camisa, se vai tocar, presença nos ensaios e os pagamentos da anuidade que você registrar.</p>
+      <p><b>O que é guardado:</b> nome, apelido, e-mail, celular e data de nascimento; e, a cada carnaval, sua posição, tamanho de camisa, se vai tocar, presença nos ensaios e os pagamentos da anuidade que você registrar; e, quando houver encomenda de pele ou adesivo, o que você pediu, se marcou que pagou e se marcou que recebeu.</p>
       <p><b>Para que serve:</b> só para organizar a bateria — montar os naipes, encomendar camisas, controlar a anuidade e acompanhar os ensaios. Nada é usado para outra finalidade, vendido ou enviado para fora do bloco.</p>
-      <p><b>Quem enxerga o quê:</b> quem tem cadastro no site vê o nome, o apelido, a posição e a presença dos outros nos ensaios — é o que faz a lista de ensaio funcionar. Seu <b>celular e sua data de nascimento</b> só são vistos por você e pela organização. Seus <b>pagamentos</b> (valor, data e o nome de quem pagou) são vistos por você e pela organização, que precisa conferir cada Pix no extrato do bloco — nenhum outro batuqueiro vê.</p>
+      <p><b>Quem enxerga o quê:</b> quem tem cadastro no site vê o nome, o apelido, a posição e a presença dos outros nos ensaios — é o que faz a lista de ensaio funcionar. Seu <b>celular e sua data de nascimento</b> só são vistos por você e pela organização. Sua <b>encomenda de pele e adesivo</b> (o que pediu, se pagou e se recebeu) e seus <b>pagamentos</b> (valor, data e o nome de quem pagou) são vistos por você e pela organização, que precisa conferir cada Pix no extrato do bloco — nenhum outro batuqueiro vê.</p>
       <p><b>WikiBrega:</b> o que você escrever no verbete, comentar na conversa, fotografar ou gravar lá é visto por toda a bateria e fica assinado com o seu nome; o texto do verbete guarda as versões anteriores. Foto em que você aparece e não quer que fique: peça a remoção a quem subiu ou à organização, que tira.</p>
       <p><b>Uso do site:</b> o site anota em que dias você entrou, para a organização saber quantas pessoas da bateria estão acompanhando os avisos publicados aqui. É o dia, não o que você fez dentro do site, e só a organização vê.</p>
       <p><b>Seus direitos:</b> você pode ver e corrigir seus dados a qualquer momento em "Meus dados", e pode pedir a exclusão do seu cadastro falando com a organização do bloco. Os dados ficam guardados enquanto você fizer parte da bateria.</p>
@@ -2055,6 +2125,9 @@ function viewBatuqueiro() {
       </div>
     </div>
 
+    <!-- BOX 2b: ENCOMENDA DE PELES E ADESIVOS -->
+    ${boxEncomenda(u)}
+
     <!-- BOX 3: PRESENÇA EM ENSAIOS -->
     <div class="card">
       <div class="card-head">
@@ -2548,7 +2621,7 @@ function bannerEdicao(ed) {
    não tinha cadastrado a chave, a área inteira sumia em silêncio, sem nada
    dizer que faltava cadastrar. Agora aparece em todos os estados de quem paga,
    e a falta é dita em voz alta. */
-function blocoPix() {
+function blocoPix({ aviso = true } = {}) {
   const chave = chavePixDaEdicao();
   if (!chave) {
     return `<div class="pix-box pix-box-vazio">
@@ -2566,7 +2639,179 @@ function blocoPix() {
       </div>
       <button class="btn-secondary btn-sm" id="btn-copiar-pix">Copiar</button>
     </div>
-    <p class="hint">Faça o pix por aqui e depois registre o pagamento abaixo — só entra na sua conta o que for registrado.</p>`;
+    ${aviso ? `<p class="hint">Faça o pix por aqui e depois registre o pagamento abaixo — só entra na sua conta o que for registrado.</p>` : ""}`;
+}
+
+/* ============================================================
+   ENCOMENDA DE PELES E ADESIVOS
+   ------------------------------------------------------------
+   A bateria compra pele de tamborim, caixa e repique e adesivo de surdo com a
+   arte do carnaval. Isso era planilha e mensagem no grupo: quem quer, de que
+   tamanho, quantas, quem já pagou e quem já pegou. Aqui vira um pedido por
+   pessoa, somado sozinho e com o Pix do bloco do lado.
+
+   O catálogo (instrumento, tamanho e preço) é cadastrado pela organização no
+   painel, e não fica escrito no código: os tamanhos e os preços mudam a cada
+   ano, e ninguém deveria precisar de um programador para trocar um número.
+   ============================================================ */
+const lojaItensAtivos = () => lojaCache.filter(i => i.ativo !== false);
+const lojaEstaAberta = () => !!(lojaConfigCache && lojaConfigCache.aberta);
+const arteDaLoja = () => ((lojaConfigCache && lojaConfigCache.arte) || []).filter(a => a && a.url);
+function meuPedido() { return (fbUser && pedidosCache[fbUser.uid]) || null; }
+/* Rótulo de um item: "Pele de Tamborim 10" ". Cada pedaço é opcional porque o
+   catálogo é digitado à mão pela organização — item sem tamanho não pode virar
+   "Pele de Surdo undefined". */
+function rotuloDoItemLoja(i) {
+  return [i.grupo, i.instrumento && `de ${i.instrumento}`, i.tamanho].filter(Boolean).join(" ").trim() || "Item";
+}
+function totalDoPedido(itens) {
+  return lojaItensAtivos().reduce((t, i) => t + (Number((itens || {})[i.id]) || 0) * (Number(i.preco) || 0), 0);
+}
+function unidadesDoPedido(itens) {
+  return lojaItensAtivos().reduce((t, i) => t + (Number((itens || {})[i.id]) || 0), 0);
+}
+/* O rascunho começa do que está gravado. Sem isso, abrir a tela e salvar sem
+   mexer em nada apagaria o pedido que a pessoa fez semana passada. */
+function pedidoDraft() {
+  if (!session.pedidoDraft) {
+    const p = meuPedido() || {};
+    session.pedidoDraft = {
+      quer: p.quer === "sim" || p.quer === "nao" ? p.quer : "",
+      itens: { ...(p.itens || {}) },
+      pago: !!p.pago,
+      recebido: !!p.recebido,
+    };
+  }
+  return session.pedidoDraft;
+}
+
+function boxEncomenda(u) {
+  const ed = edicaoCtx();
+  const gravado = meuPedido();
+  // Encomenda fechada e sem pedido nenhum: a caixa não aparece. Caixa vazia
+  // dizendo "não há nada" é ruído numa tela que já tem muita coisa.
+  if (!lojaEstaAberta() && !gravado) return "";
+  const editavel = edicaoEditavel(ed) && lojaEstaAberta();
+  const d = pedidoDraft();
+  const itens = lojaItensAtivos();
+  const grupos = [...new Set(itens.map(i => (i.grupo || "Outros").trim() || "Outros"))];
+  const total = totalDoPedido(d.itens);
+  const unidades = unidadesDoPedido(d.itens);
+  const salvando = session.pedidoSalvando;
+
+  const linhaItem = i => `
+    <tr>
+      <td class="name-cell cell-wrap">${esc(rotuloDoItemLoja(i))}</td>
+      <td class="center">${currency(Number(i.preco) || 0)}</td>
+      <td class="center">
+        <input type="number" class="pedido-qtd" data-item-pedido="${i.id}" min="0" max="20" step="1"
+               value="${Number(d.itens[i.id]) || 0}" ${editavel ? "" : "disabled"} aria-label="Quantidade de ${esc(rotuloDoItemLoja(i))}">
+      </td>
+      <td class="center">${currency((Number(d.itens[i.id]) || 0) * (Number(i.preco) || 0))}</td>
+    </tr>`;
+
+  return `
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Peles e adesivos</h2>
+          <p class="card-sub" style="margin-bottom:0">${lojaEstaAberta()
+            ? "Encomenda aberta. Escolha o que você quer, confira o total e faça o Pix."
+            : "A encomenda deste carnaval foi encerrada. Abaixo fica o que você pediu."}</p>
+        </div>
+      </div>
+
+      ${lojaConfigCache && (lojaConfigCache.observacao || "").trim()
+        ? `<p class="hint" style="white-space:pre-wrap;">${esc(lojaConfigCache.observacao.trim())}</p>` : ""}
+
+      ${arteDaLoja().length ? `
+      <div class="loja-artes">
+        ${arteDaLoja().map(a => `
+          <a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer" title="Abrir a arte em tamanho grande">
+            <img src="${esc(a.url)}" alt="${esc(a.legenda || "Arte da pele")}" loading="lazy">
+          </a>`).join("")}
+      </div>` : ""}
+
+      ${!editavel ? resumoDoMeuPedido(gravado) : (!itens.length ? `<p class="hint">A organização ainda não cadastrou os tamanhos e preços. Assim que cadastrar, eles aparecem aqui.</p>` : `
+      <div class="field">
+        <label>Vai querer comprar?</label>
+        <div class="radio-row" id="pedido-radio-quer">
+          <div class="radio-pill ${d.quer === "sim" ? "active" : ""}" data-val="sim">Sim</div>
+          <div class="radio-pill ${d.quer === "nao" ? "active" : ""}" data-val="nao">Não</div>
+        </div>
+      </div>
+
+      ${d.quer === "sim" ? `
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Item</th><th class="center">Preço</th><th class="center">Quantas</th><th class="center">Subtotal</th></tr></thead>
+          ${grupos.map(g => `
+            <tbody>
+              ${grupos.length > 1 ? `<tr><td colspan="4" class="loja-grupo">${esc(g)}</td></tr>` : ""}
+              ${itens.filter(i => ((i.grupo || "Outros").trim() || "Outros") === g).map(linhaItem).join("")}
+            </tbody>`).join("")}
+          <tfoot>
+            <tr>
+              <td><b>Total</b></td>
+              <td class="center">—</td>
+              <td class="center"><b id="pedido-unidades">${unidades}</b></td>
+              <td class="center"><b id="pedido-total">${currency(total)}</b></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      ${blocoPix({ aviso: false })}
+      <p class="hint">Mesma chave da anuidade. Faça o Pix do valor acima e marque abaixo que pagou.</p>
+
+      <div class="field" style="margin-top:12px;">
+        <label class="check-linha">
+          <input type="checkbox" id="pedido-pago" ${d.pago ? "checked" : ""} ${editavel ? "" : "disabled"}>
+          Já fiz o pagamento desta encomenda
+        </label>
+        ${gravado && gravado.pago && gravado.pagoEm ? `<p class="hint" style="margin:4px 0 0;">Marcado em ${esc(dataHoraBRdoCarimbo(gravado.pagoEm))}.</p>` : ""}
+        <label class="check-linha">
+          <input type="checkbox" id="pedido-recebido" ${d.recebido ? "checked" : ""} ${editavel ? "" : "disabled"}>
+          Já recebi a pele / o adesivo
+        </label>
+        ${gravado && gravado.recebido && gravado.recebidoEm ? `<p class="hint" style="margin:4px 0 0;">Entrega marcada em ${esc(dataHoraBRdoCarimbo(gravado.recebidoEm))}${gravado.recebidoPor ? ` por ${esc(nomeDeUid(gravado.recebidoPor))}` : ""}.</p>` : ""}
+      </div>
+      ` : ""}
+
+      ${editavel ? `<button class="btn-primary" id="btn-salvar-pedido" ${salvando ? "disabled" : ""}>${salvando ? "Salvando..." : "Salvar minha encomenda"}</button>` : ""}
+      ${gravado && gravado.atualizadoEm ? `<p class="hint" style="margin-top:10px;">Sua última resposta: ${esc(dataHoraBRdoCarimbo(gravado.atualizadoEm))}${gravado.quer === "nao" ? " — você respondeu que não vai querer." : ""}</p>` : ""}
+      <p class="hint">O pagamento e a entrega que você marcar aqui são conferidos pela organização, que também pode marcar pelo painel.</p>
+      `)}
+    </div>`;
+}
+
+/* Encomenda fechada (ou carnaval encerrado): a pessoa não mexe mais, então em
+   vez do formulário vai o que ela pediu. Formulário que não grava nada é pior
+   que texto: a pessoa mexe, sai da tela e acha que mudou alguma coisa. */
+function resumoDoMeuPedido(p) {
+  if (!p) return `<p class="hint">Você não respondeu a esta encomenda.</p>`;
+  if (p.quer !== "sim") return `<p class="hint">Você respondeu que não vai querer comprar.</p>`;
+  const linhas = Object.entries(p.itens || {}).map(([id, qtd]) => {
+    const item = lojaCache.find(x => x.id === id);
+    return {
+      rotulo: item ? rotuloDoItemLoja(item) : "Item removido do catálogo",
+      qtd: Number(qtd) || 0,
+      valor: (Number(qtd) || 0) * (item ? Number(item.preco) || 0 : 0),
+    };
+  });
+  const total = linhas.reduce((t, l) => t + l.valor, 0);
+  return `
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Item</th><th class="center">Quantas</th><th class="center">Valor</th></tr></thead>
+        <tbody>
+          ${linhas.map(l => `<tr><td class="name-cell cell-wrap">${esc(l.rotulo)}</td><td class="center">${l.qtd}</td><td class="center">${currency(l.valor)}</td></tr>`).join("")
+            || `<tr><td colspan="3" class="hint">Você não escolheu nenhum item.</td></tr>`}
+        </tbody>
+        ${linhas.length ? `<tfoot><tr><td><b>Total</b></td><td class="center"></td><td class="center"><b>${currency(total)}</b></td></tr></tfoot>` : ""}
+      </table>
+    </div>
+    <p class="hint">Pagamento: <b>${p.pago ? "marcado como pago" : "ainda não marcado"}</b> · Entrega: <b>${p.recebido ? "recebida" : "ainda não recebida"}</b>. Se algo aqui estiver errado, fale com a organização.</p>`;
 }
 
 function renderPaymentBoxBody(u, editavel = true) {
@@ -3877,6 +4122,76 @@ function abaDoRepertorio(linhas, ed, { comSituacao }) {
   };
 }
 
+/* Planilha da encomenda: uma aba com o que pedir ao fornecedor e outra com o
+   pedido de cada pessoa, que é o que a organização leva para a entrega. */
+function exportarEncomendaXLSX() {
+  const ed = edicaoCtx();
+  const r = resumoDaEncomenda();
+  const pedidos = Object.entries(pedidosCache)
+    .filter(([, p]) => p && p.quer === "sim" && Object.keys(p.itens || {}).length)
+    .map(([uid, p]) => ({
+      nome: nomeDeUid(uid),
+      itens: Object.entries(p.itens || {}).map(([id, qtd]) => {
+        const item = lojaCache.find(x => x.id === id);
+        return item ? `${qtd}× ${rotuloDoItemLoja(item)}` : `${qtd}× (item removido)`;
+      }).join(" · "),
+      total: Object.entries(p.itens || {}).reduce((t, [id, qtd]) => {
+        const item = lojaCache.find(x => x.id === id);
+        return t + (Number(qtd) || 0) * (item ? Number(item.preco) || 0 : 0);
+      }, 0),
+      pago: p.pago ? "Sim" : "Não",
+      recebido: p.recebido ? "Sim" : "Não",
+    }))
+    .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR", { sensitivity: "base" }));
+  if (!pedidos.length) { alert("Ninguém pediu nada ainda — não há o que exportar."); return; }
+
+  const COLS1 = ["Item", "Unidades", "Valor (R$)"];
+  const linhas1 = [
+    Object.assign([{ t: `Peles e adesivos — ${edicaoLabel(ed)}`, s: E.titulo }], { altura: 34 }),
+    Object.assign([{ t: `O que encomendar · ${pedidos.length} ${pedidos.length === 1 ? "pessoa" : "pessoas"} · gerado em ${dateBR(hojeISO())}`, s: E.subtitulo }], { altura: 20 }),
+    [],
+    Object.assign(COLS1.map(c => ({ t: c, s: E.cabecalho })), { altura: 26 }),
+  ];
+  r.porItem.forEach((l, i) => {
+    const zebra = i % 2 === 1;
+    linhas1.push([
+      { t: rotuloDoItemLoja(l.item), s: zebra ? E.textoZebra : E.texto },
+      { n: l.unidades, s: zebra ? E.centroZebra : E.centro },
+      { n: l.valor, s: E.numero },
+    ]);
+  });
+  linhas1.push([
+    { t: "Total", s: E.totalRotulo },
+    { n: r.porItem.reduce((t, l) => t + l.unidades, 0), s: E.totalNumero },
+    { n: r.totalGeral, s: E.totalNumero },
+  ]);
+
+  const COLS2 = ["Pessoa", "Pediu", "Total (R$)", "Pago", "Entregue"];
+  const linhas2 = [
+    Object.assign([{ t: `Pedido de cada um — ${edicaoLabel(ed)}`, s: E.titulo }], { altura: 34 }),
+    Object.assign([{ t: `${r.pagaram} já pagaram · ${r.receberam} já receberam · gerado em ${dateBR(hojeISO())}`, s: E.subtitulo }], { altura: 20 }),
+    [],
+    Object.assign(COLS2.map(c => ({ t: c, s: E.cabecalho })), { altura: 26 }),
+  ];
+  pedidos.forEach((p, i) => {
+    const zebra = i % 2 === 1;
+    linhas2.push([
+      { t: p.nome, s: zebra ? E.textoZebra : E.texto },
+      { t: p.itens, s: zebra ? E.textoZebra : E.texto },
+      { n: p.total, s: E.numero },
+      { t: p.pago, s: zebra ? E.centroZebra : E.centro },
+      { t: p.recebido, s: zebra ? E.centroZebra : E.centro },
+    ]);
+  });
+
+  baixarArquivo(`peles-e-adesivos-${(ed && ed.id) || "carnaval"}.xlsx`, montarXLSX([
+    { nome: "Encomendar", larguras: [40, 12, 14], congelarEm: 4, merges: ["A1:C1", "A2:C2"], linhas: linhas1 },
+    { nome: "Por pessoa", larguras: [28, 48, 14, 10, 12], congelarEm: 4,
+      autofiltro: `A4:E${4 + pedidos.length}`, merges: ["A1:E1", "A2:E2"], linhas: linhas2 },
+  ]));
+  showToast(`Planilha da encomenda baixada (${pedidos.length} ${pedidos.length === 1 ? "pessoa" : "pessoas"}).`);
+}
+
 /* Versão da área do batuqueiro: só a lista, sem resumo e sem rascunho. */
 function exportarRepertorioBatuqueiroXLSX() {
   const { linhas, ed, nomeBase } = dadosDoRepertorio({ somentePublicadas: true });
@@ -4258,6 +4573,15 @@ function viewAdmin() {
       <div class="card-head">
         <div><h2>Repertório / músicas</h2><p class="card-sub" style="margin-bottom:0">${musicasCache.length} música${musicasCache.length === 1 ? "" : "s"} cadastrada${musicasCache.length === 1 ? "" : "s"}${musicasEmRascunho().length ? ` · <b>${musicasEmRascunho().length} em rascunho</b>` : ""}</p></div>
         <button class="btn-secondary btn-sm" id="btn-goto-musicas">Gerenciar músicas</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div><h2>Peles e adesivos</h2><p class="card-sub" style="margin-bottom:0">${lojaCache.length
+          ? `${lojaCache.length} ${lojaCache.length === 1 ? "item" : "itens"} no catálogo · ${resumoDaEncomenda().pediram} ${resumoDaEncomenda().pediram === 1 ? "pessoa pediu" : "pessoas pediram"}${lojaEstaAberta() ? "" : " · encomenda fechada"}`
+          : "Cadastre os tamanhos e preços para abrir a encomenda deste carnaval"}</p></div>
+        <button class="btn-secondary btn-sm" id="btn-goto-loja">Gerenciar encomenda</button>
       </div>
     </div>
 
@@ -5785,6 +6109,204 @@ async function carregarAcessos(mes) {
   if (fbUser && fbUser.uid === uid) { session.acessosBusy = false; render(); }
 }
 
+/* ------------------------------------------------------------
+   Painel: peles e adesivos
+   ------------------------------------------------------------
+   Três coisas numa tela: o que está à venda (catálogo), o que a bateria pediu
+   (resumo para encomendar com o fornecedor) e quem pagou e quem recebeu.
+   ------------------------------------------------------------ */
+function resumoDaEncomenda() {
+  const itens = lojaCache;
+  const porItem = {};
+  itens.forEach(i => { porItem[i.id] = { item: i, unidades: 0, valor: 0 }; });
+  let totalGeral = 0, pagaram = 0, receberam = 0, pediram = 0, recusaram = 0, devendo = 0;
+  Object.entries(pedidosCache).forEach(([uid, p]) => {
+    if (!p) return;
+    if (p.quer === "nao") { recusaram++; return; }
+    const linhas = Object.entries(p.itens || {});
+    if (!linhas.length) return;
+    pediram++;
+    let total = 0;
+    linhas.forEach(([id, qtd]) => {
+      const n = Number(qtd) || 0;
+      const item = itens.find(x => x.id === id);
+      if (!item) return;   // item apagado do catálogo depois do pedido
+      const valor = n * (Number(item.preco) || 0);
+      porItem[id].unidades += n;
+      porItem[id].valor += valor;
+      total += valor;
+    });
+    totalGeral += total;
+    if (p.pago) pagaram++; else devendo += total;
+    if (p.recebido) receberam++;
+  });
+  return {
+    porItem: Object.values(porItem).filter(l => l.unidades > 0),
+    totalGeral, pagaram, receberam, pediram, recusaram, devendo,
+  };
+}
+
+function viewAdminLoja() {
+  const u = perfilMesclado();
+  const ed = edicaoCtx();
+  const editavel = edicaoEditavel(ed);
+  const r = resumoDaEncomenda();
+  const aberta = lojaEstaAberta();
+  const semResposta = batuqueirosDaEdicao().filter(p => !pedidosCache[p.id]);
+
+  const linhasPessoas = Object.entries(pedidosCache)
+    .filter(([, p]) => !!p)
+    .map(([uid, p]) => {
+      const itens = Object.entries(p.itens || {})
+        .map(([id, qtd]) => {
+          const item = lojaCache.find(x => x.id === id);
+          return item ? `${qtd}× ${rotuloDoItemLoja(item)}` : `${qtd}× (item removido do catálogo)`;
+        });
+      const total = Object.entries(p.itens || {}).reduce((t, [id, qtd]) => {
+        const item = lojaCache.find(x => x.id === id);
+        return t + (Number(qtd) || 0) * (item ? Number(item.preco) || 0 : 0);
+      }, 0);
+      return { uid, nome: nomeDeUid(uid), quer: p.quer, itens, total, pago: !!p.pago, recebido: !!p.recebido };
+    })
+    .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR", { sensitivity: "base" }));
+
+  return `
+  ${headerBar(u)}
+  <div class="wrap">
+    <p><button class="link-btn" id="btn-back-admin11">← Voltar para o painel admin</button></p>
+    ${bannerEdicao(ed)}
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Peles e adesivos</h2>
+          <p class="card-sub" style="margin-bottom:0">O que está à venda neste carnaval, quanto custa e quem pediu o quê</p>
+        </div>
+        <button class="btn-${aberta ? "secondary" : "primary"} btn-sm" id="btn-loja-abrir" ${editavel ? "" : "disabled"}>
+          ${aberta ? "Encerrar a encomenda" : "Abrir a encomenda"}
+        </button>
+      </div>
+      <p class="hint">${aberta
+        ? "A caixa está aparecendo na área do batuqueiro. Enquanto estiver aberta, cada um pode mudar o próprio pedido."
+        : "A encomenda está fechada: a caixa não aparece para quem ainda não respondeu, e quem já respondeu vê o pedido sem poder mexer."}</p>
+
+      <div class="field">
+        <label for="loja-observacao">Aviso que aparece na caixa do batuqueiro (opcional)</label>
+        <textarea id="loja-observacao" rows="2" placeholder="Prazo para encomendar, onde retirar, o que mais a bateria precisa saber" ${editavel ? "" : "disabled"}>${esc((lojaConfigCache && lojaConfigCache.observacao) || "")}</textarea>
+        <button class="btn-secondary btn-sm" id="btn-loja-salvar-obs" style="margin-top:8px;" ${editavel ? "" : "disabled"}>Salvar aviso</button>
+      </div>
+
+      <h3>Arte</h3>
+      <p class="hint" style="margin-top:0;">A imagem que o batuqueiro vê na caixa. Pode ser mais de uma (a da pele e a do adesivo). Até 8 MB cada.</p>
+      ${arteDaLoja().length ? `
+      <div class="loja-artes">
+        ${arteDaLoja().map((a, i) => `
+          <figure class="loja-arte-fig">
+            <a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer"><img src="${esc(a.url)}" alt="${esc(a.legenda || "Arte")}" loading="lazy"></a>
+            ${editavel ? `<figcaption><button class="btn-ghost btn-sm" data-remover-arte="${i}">Remover</button></figcaption>` : ""}
+          </figure>`).join("")}
+      </div>` : `<p class="hint">Nenhuma arte enviada ainda.</p>`}
+      ${editavel ? `
+      <div class="filter-row" style="align-items:flex-end;">
+        <div><label for="loja-arquivo">Enviar arte (JPG ou PNG)</label><input type="file" id="loja-arquivo" accept="image/*"></div>
+        <button class="btn-secondary btn-sm" id="btn-loja-subir-arte" ${session.lojaSubindoArte ? "disabled" : ""}>${session.lojaSubindoArte ? "Enviando..." : "Enviar"}</button>
+      </div>` : ""}
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div><h2>Catálogo</h2><p class="card-sub" style="margin-bottom:0">Cada linha é um item que o batuqueiro pode pedir. Alterar um campo grava na hora.</p></div>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Tipo</th><th>Instrumento</th><th>Tamanho</th><th class="center">Preço</th><th class="center">À venda</th><th></th></tr></thead>
+          <tbody id="loja-tbody">
+            ${lojaCache.map(i => `
+              <tr>
+                <td><select class="loja-campo" data-loja-id="${i.id}" data-campo="grupo" ${editavel ? "" : "disabled"}>
+                  ${["Pele", "Adesivo", "Outro"].map(g => `<option ${((i.grupo || "Pele") === g) ? "selected" : ""}>${g}</option>`).join("")}
+                </select></td>
+                <td><input type="text" class="loja-campo" data-loja-id="${i.id}" data-campo="instrumento" value="${esc(i.instrumento || "")}" placeholder="Tamborim" ${editavel ? "" : "disabled"}></td>
+                <td><input type="text" class="loja-campo" data-loja-id="${i.id}" data-campo="tamanho" value="${esc(i.tamanho || "")}" placeholder='10"' ${editavel ? "" : "disabled"}></td>
+                <td class="center"><input type="number" class="loja-campo loja-preco" data-loja-id="${i.id}" data-campo="preco" value="${Number(i.preco) || 0}" min="0" step="0.01" ${editavel ? "" : "disabled"}></td>
+                <td class="center"><button class="toggle ${i.ativo === false ? "" : "on"}" data-loja-ativo="${i.id}" ${editavel ? "" : "disabled"}>${i.ativo === false ? "não" : "SIM"}</button></td>
+                <td class="row-actions"><button class="btn-ghost btn-sm" data-remover-loja="${i.id}" ${editavel ? "" : "disabled"}>Remover</button></td>
+              </tr>`).join("") || `<tr><td colspan="6" class="hint">Nenhum item cadastrado. Acrescente abaixo os tamanhos e preços deste carnaval.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+      ${editavel ? `
+      <div class="add-pay-form open" style="margin-top:14px;">
+        <p class="card-sub" style="margin:0 0 10px;">Acrescentar item</p>
+        <div class="filter-row" style="align-items:flex-end;">
+          <div><label>Tipo</label><select id="novo-loja-grupo"><option>Pele</option><option>Adesivo</option><option>Outro</option></select></div>
+          <div><label>Instrumento</label><input type="text" id="novo-loja-instrumento" placeholder="Tamborim"></div>
+          <div><label>Tamanho</label><input type="text" id="novo-loja-tamanho" placeholder='10"'></div>
+          <div><label>Preço (R$)</label><input type="number" id="novo-loja-preco" min="0" step="0.01" placeholder="0,00"></div>
+          <button class="btn-primary btn-sm" id="btn-add-loja">Acrescentar</button>
+        </div>
+      </div>` : ""}
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div><h2>O que encomendar</h2><p class="card-sub" style="margin-bottom:0">Soma de todos os pedidos — é esta lista que vai para o fornecedor</p></div>
+        <button class="btn-secondary btn-sm" id="btn-exportar-encomenda">Baixar Excel (.xlsx)</button>
+      </div>
+      <div class="stat-row">
+        <div class="stat-tile"><div class="label">Pediram</div><div class="value">${r.pediram}</div><div class="sub">${r.recusaram} responderam que não querem · ${semResposta.length} ainda não responderam</div></div>
+        <div class="stat-tile"><div class="label">Total da encomenda</div><div class="value">${currency(r.totalGeral)}</div></div>
+        <div class="stat-tile"><div class="label">Já pagaram</div><div class="value">${r.pagaram}</div><div class="sub">faltam ${currency(r.devendo)} a receber</div></div>
+        <div class="stat-tile"><div class="label">Já receberam</div><div class="value">${r.receberam}</div></div>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Item</th><th class="center">Unidades</th><th class="center">Valor</th></tr></thead>
+          <tbody id="loja-resumo-tbody">
+            ${r.porItem.map(l => `<tr>
+              <td class="name-cell cell-wrap">${esc(rotuloDoItemLoja(l.item))}</td>
+              <td class="center"><b>${l.unidades}</b></td>
+              <td class="center">${currency(l.valor)}</td>
+            </tr>`).join("") || `<tr><td colspan="3" class="hint">Ninguém pediu nada ainda.</td></tr>`}
+          </tbody>
+          ${r.porItem.length ? `<tfoot><tr><td><b>Total</b></td><td class="center"><b>${r.porItem.reduce((t, l) => t + l.unidades, 0)}</b></td><td class="center"><b>${currency(r.totalGeral)}</b></td></tr></tfoot>` : ""}
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div><h2>Pedido de cada um</h2><p class="card-sub" style="margin-bottom:0">Clique em PAGO ou ENTREGUE para marcar pela organização</p></div>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Pessoa</th><th>Pediu</th><th class="center">Total</th><th class="center">Pago</th><th class="center">Entregue</th></tr></thead>
+          <tbody id="loja-pedidos-tbody">
+            ${linhasPessoas.map(l => `<tr data-pedido-de="${esc(l.nome.toLowerCase())}">
+              <td class="name-cell cell-wrap">${esc(l.nome)}</td>
+              <td class="cell-wrap">${l.quer === "nao" ? '<span class="hint">Não vai querer</span>' : esc(l.itens.join(" · ")) || '<span class="hint">—</span>'}</td>
+              <td class="center">${l.quer === "nao" ? "—" : currency(l.total)}</td>
+              <td class="center">${l.quer === "nao" ? "—" : `<button class="toggle ${l.pago ? "on" : ""}" data-pedido-pago="${l.uid}" ${editavel ? "" : "disabled"}>${l.pago ? "SIM" : "não"}</button>`}</td>
+              <td class="center">${l.quer === "nao" ? "—" : `<button class="toggle ${l.recebido ? "on" : ""}" data-pedido-recebido="${l.uid}" ${editavel ? "" : "disabled"}>${l.recebido ? "SIM" : "não"}</button>`}</td>
+            </tr>`).join("") || `<tr><td colspan="5" class="hint">Ninguém respondeu ainda.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+      ${semResposta.length ? `
+      <h3 style="margin-top:18px;">Ainda não responderam <span class="muted-sm">(${semResposta.length})</span></h3>
+      <p class="hint" style="margin-top:0;">Quem precisa ser cobrado para a encomenda fechar.</p>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Pessoa</th><th>Posição</th></tr></thead>
+          <tbody id="loja-sem-resposta-tbody">
+            ${semResposta.map(p => `<tr><td class="name-cell cell-wrap">${esc(fullName(p))}</td><td>${esc(rotuloDaPosicao((p.posicao || "").trim() || SEM_POSICAO))}</td></tr>`).join("")}
+          </tbody>
+        </table>
+      </div>` : ""}
+    </div>
+  </div>`;
+}
+
 function viewAdminAcessos() {
   const u = perfilMesclado();
   const mes = session.acessosMes || mesAtual();
@@ -7085,6 +7607,87 @@ function wireEvents() {
   });
 
   // BATUQUEIRO — pagamento
+  /* ---- encomenda de peles e adesivos (área do batuqueiro) ---- */
+  onAll("#pedido-radio-quer .radio-pill", "click", el => {
+    // Marca a escolha no DOM antes de redesenhar. Sem isto, a fotografia dos
+    // formulários (que preserva o que está digitado) é tirada com NENHUMA
+    // opção marcada e, ao ser reposta por cima do HTML novo, apaga o destaque
+    // que o render acabou de pôr — a pessoa clica em "Sim" e nada acende.
+    $("#pedido-radio-quer").querySelectorAll(".radio-pill").forEach(x => x.classList.remove("active"));
+    el.classList.add("active");
+    pedidoDraft().quer = el.dataset.val;
+    // Redesenha: escolher "Sim" abre a tabela de itens, "Não" fecha. Externo,
+    // para o que já estava digitado nos campos não se perder.
+    renderExterno();
+  });
+  onAll("[data-item-pedido]", "input", el => {
+    const id = el.dataset.itemPedido;
+    // Quantidade é número inteiro e não negativa: o campo do navegador aceita
+    // "-3" e "2e4" digitados na unha, e isso vira total negativo no caixa.
+    const n = Math.max(0, Math.min(20, Math.floor(Number(el.value) || 0)));
+    pedidoDraft().itens[id] = n;
+    // Só o total é recalculado na hora; redesenhar a tela inteira a cada tecla
+    // tiraria o foco do campo que está sendo digitado.
+    const d = pedidoDraft();
+    const elTotal = $("#pedido-total"), elUnid = $("#pedido-unidades");
+    if (elTotal) elTotal.textContent = currency(totalDoPedido(d.itens));
+    if (elUnid) elUnid.textContent = String(unidadesDoPedido(d.itens));
+    const linha = el.closest("tr");
+    const item = lojaCache.find(i => i.id === id);
+    if (linha && item) {
+      const sub = linha.querySelector("td:last-child");
+      if (sub) sub.textContent = currency(n * (Number(item.preco) || 0));
+    }
+  });
+  on("#pedido-pago", "change", e => { pedidoDraft().pago = e.target.checked; });
+  on("#pedido-recebido", "change", e => { pedidoDraft().recebido = e.target.checked; });
+  on("#btn-salvar-pedido", "click", async () => {
+    const eid = edicaoCtxId();
+    if (!eid || !fbUser) return;
+    const d = pedidoDraft();
+    if (!d.quer) { alert("Responda se vai querer comprar."); return; }
+    const gravado = meuPedido() || {};
+    // "Não vou querer" apaga a lista: deixar os itens gravados faria a
+    // organização encomendar pele para quem desistiu.
+    const itens = {};
+    if (d.quer === "sim") {
+      lojaItensAtivos().forEach(i => {
+        const n = Math.max(0, Math.min(20, Math.floor(Number(d.itens[i.id]) || 0)));
+        if (n > 0) itens[i.id] = n;
+      });
+      if (!Object.keys(itens).length) {
+        alert("Você respondeu que vai querer comprar, mas não escolheu nenhuma quantidade.");
+        return;
+      }
+    }
+    const pago = d.quer === "sim" && d.pago;
+    const recebido = d.quer === "sim" && d.recebido;
+    session.pedidoSalvando = true; render();
+    try {
+      await setDoc(P.pedido(eid, fbUser.uid), {
+        quer: d.quer,
+        itens,
+        // Fotografia do valor no momento do pedido. O painel recalcula pelo
+        // catálogo de hoje — se o preço mudar depois, quem manda é o catálogo,
+        // e este número serve para a organização ver que mudou.
+        total: totalDoPedido(itens),
+        pago,
+        // O carimbo só nasce quando a marca nasce: remarcar a toda hora faria
+        // "pago em" andar para a frente sozinho.
+        pagoEm: pago ? (gravado.pago && gravado.pagoEm ? gravado.pagoEm : serverTimestamp()) : null,
+        recebido,
+        recebidoEm: recebido ? (gravado.recebido && gravado.recebidoEm ? gravado.recebidoEm : serverTimestamp()) : null,
+        recebidoPor: recebido ? (gravado.recebido && gravado.recebidoPor ? gravado.recebidoPor : fbUser.uid) : null,
+        atualizadoEm: serverTimestamp(),
+      }, { merge: true });
+      session.pedidoDraft = null;
+      showToast(d.quer === "sim" ? "Encomenda registrada!" : "Resposta registrada: você não vai querer.");
+    } catch (err) {
+      alert(friendlyFirestoreError(err));
+    }
+    session.pedidoSalvando = false; render();
+  });
+
   on("#btn-copiar-pix", "click", async () => {
     const valor = chavePixDaEdicao();
     try {
@@ -7404,6 +8007,152 @@ function wireEvents() {
   on("#btn-backup", "click", baixarBackup);
   on("#btn-importar-repertorio", "click", importarRepertorioHistorico);
   on("#btn-goto-repertorio-historico", "click", () => go("admin-repertorio-historico"));
+  /* ---- painel: peles e adesivos ---- */
+  on("#btn-goto-loja", "click", () => go("admin-loja"));
+  on("#btn-exportar-encomenda", "click", exportarEncomendaXLSX);
+  on("#btn-back-admin11", "click", () => go("admin"));
+  on("#btn-loja-abrir", "click", async () => {
+    const eid = edicaoCtxId();
+    if (!eid) return;
+    const abrindo = !lojaEstaAberta();
+    if (!abrindo && !confirm("Encerrar a encomenda? A caixa some da área de quem ainda não respondeu, e quem já pediu não consegue mais mudar.")) return;
+    if (abrindo && !lojaItensAtivos().length) {
+      alert("Cadastre pelo menos um item no catálogo antes de abrir a encomenda — senão a caixa aparece sem nada para escolher.");
+      return;
+    }
+    try {
+      await setDoc(P.lojaConfig(eid), { aberta: abrindo }, { merge: true });
+      showToast(abrindo ? "Encomenda aberta para a bateria." : "Encomenda encerrada.");
+    } catch (err) { alert(friendlyFirestoreError(err)); }
+  });
+  on("#btn-loja-salvar-obs", "click", async () => {
+    const eid = edicaoCtxId();
+    if (!eid) return;
+    const texto = ($("#loja-observacao") ? $("#loja-observacao").value : "").trim().slice(0, 500);
+    try {
+      await setDoc(P.lojaConfig(eid), { observacao: texto }, { merge: true });
+      showToast("Aviso salvo.");
+    } catch (err) { alert(friendlyFirestoreError(err)); }
+  });
+  on("#btn-add-loja", "click", async () => {
+    const eid = edicaoCtxId();
+    if (!eid) return;
+    const grupo = $("#novo-loja-grupo").value;
+    const instrumento = $("#novo-loja-instrumento").value.trim();
+    const tamanho = $("#novo-loja-tamanho").value.trim();
+    const preco = Math.max(0, Number($("#novo-loja-preco").value) || 0);
+    if (!instrumento) { alert("Diga de que instrumento é o item."); return; }
+    if (!preco) { alert("Preencha o preço — é ele que monta o total que a pessoa vai depositar."); return; }
+    const repetido = lojaCache.some(i =>
+      (i.instrumento || "").trim().toLowerCase() === instrumento.toLowerCase()
+      && (i.tamanho || "").trim().toLowerCase() === tamanho.toLowerCase()
+      && (i.grupo || "") === grupo);
+    if (repetido && !confirm("Já existe um item igual no catálogo. Acrescentar assim mesmo?")) return;
+    try {
+      await addDoc(P.loja(eid), {
+        grupo, instrumento, tamanho, preco, ativo: true,
+        ordem: lojaCache.length ? Math.max(...lojaCache.map(i => Number(i.ordem) || 0)) + 1 : 1,
+      });
+      $("#novo-loja-instrumento").value = "";
+      $("#novo-loja-tamanho").value = "";
+      $("#novo-loja-preco").value = "";
+      showToast("Item acrescentado.");
+    } catch (err) { alert(friendlyFirestoreError(err)); }
+  });
+  // Grava ao sair do campo, não a cada tecla: por tecla seriam dezenas de
+  // escritas e brigaria com o redesenho enquanto a pessoa digita.
+  onAll(".loja-campo", "change", async el => {
+    const eid = edicaoCtxId();
+    const id = el.dataset.lojaId, campo = el.dataset.campo;
+    if (!eid || !id || !campo) return;
+    const valor = campo === "preco" ? Math.max(0, Number(el.value) || 0) : el.value.trim();
+    const atual = lojaCache.find(i => i.id === id);
+    if (atual && String(atual[campo] ?? "") === String(valor)) return;
+    try { await updateDoc(P.lojaItem(eid, id), { [campo]: valor }); }
+    catch (err) { alert(friendlyFirestoreError(err)); render(); }
+  });
+  onAll("[data-loja-ativo]", "click", async el => {
+    const eid = edicaoCtxId(), id = el.dataset.lojaAtivo;
+    const atual = lojaCache.find(i => i.id === id);
+    if (!eid || !atual) return;
+    try { await updateDoc(P.lojaItem(eid, id), { ativo: atual.ativo === false }); }
+    catch (err) { alert(friendlyFirestoreError(err)); }
+  });
+  onAll("[data-remover-loja]", "click", async el => {
+    const eid = edicaoCtxId(), id = el.dataset.removerLoja;
+    if (!eid) return;
+    // Quem já pediu esse item fica com um pedido apontando para o nada: o
+    // painel avisa em vez de apagar em silêncio.
+    const pediram = Object.values(pedidosCache).filter(p => p && p.itens && p.itens[id]).length;
+    const aviso = pediram
+      ? `${pediram} ${pediram === 1 ? "pessoa já pediu" : "pessoas já pediram"} esse item. Removendo, o pedido delas perde essa linha. Prefira desligar "À venda". Remover assim mesmo?`
+      : "Remover este item do catálogo?";
+    if (!confirm(aviso)) return;
+    try { await deleteDoc(P.lojaItem(eid, id)); showToast("Item removido."); }
+    catch (err) { alert(friendlyFirestoreError(err)); }
+  });
+  onAll("[data-pedido-pago]", "click", async el => {
+    const eid = edicaoCtxId(), uid = el.dataset.pedidoPago;
+    const p = pedidosCache[uid];
+    if (!eid || !p) return;
+    const novo = !p.pago;
+    try {
+      await updateDoc(P.pedido(eid, uid), { pago: novo, pagoEm: novo ? serverTimestamp() : null });
+    } catch (err) { alert(friendlyFirestoreError(err)); }
+  });
+  onAll("[data-pedido-recebido]", "click", async el => {
+    const eid = edicaoCtxId(), uid = el.dataset.pedidoRecebido;
+    const p = pedidosCache[uid];
+    if (!eid || !p) return;
+    const novo = !p.recebido;
+    try {
+      await updateDoc(P.pedido(eid, uid), {
+        recebido: novo,
+        recebidoEm: novo ? serverTimestamp() : null,
+        recebidoPor: novo ? fbUser.uid : null,
+      });
+    } catch (err) { alert(friendlyFirestoreError(err)); }
+  });
+  on("#btn-loja-subir-arte", "click", async () => {
+    const eid = edicaoCtxId();
+    const campo = $("#loja-arquivo");
+    const file = campo && campo.files && campo.files[0];
+    if (!eid || !fbUser) return;
+    if (!file) { alert("Escolha o arquivo da arte."); return; }
+    if (!file.type.startsWith("image/")) { alert("A arte precisa ser uma imagem (JPG ou PNG)."); return; }
+    session.lojaSubindoArte = true; render();
+    try {
+      const pronto = await reduzirImagem(file);
+      const nomeLimpo = file.name.replace(/[^a-zA-Z0-9.\-_]/g, "_").slice(-60);
+      const caminho = `loja/${eid}/${fbUser.uid}/${Date.now()}-${nomeLimpo}`;
+      const alvo = storageRef(storage, caminho);
+      await uploadBytes(alvo, pronto, { contentType: pronto.type });
+      const url = await getDownloadURL(alvo);
+      const arte = [...arteDaLoja(), { url, caminho, por: fbUser.uid }];
+      await setDoc(P.lojaConfig(eid), { arte }, { merge: true });
+      if (campo) campo.value = "";
+      showToast("Arte enviada.");
+    } catch (err) {
+      alert(friendlyFirestoreError(err));
+    }
+    session.lojaSubindoArte = false; render();
+  });
+  onAll("[data-remover-arte]", "click", async el => {
+    const eid = edicaoCtxId();
+    const i = Number(el.dataset.removerArte);
+    const arte = arteDaLoja();
+    if (!eid || !arte[i]) return;
+    if (!confirm("Remover esta arte da caixa do batuqueiro?")) return;
+    const alvo = arte[i];
+    try {
+      await setDoc(P.lojaConfig(eid), { arte: arte.filter((_, k) => k !== i) }, { merge: true });
+      // O arquivo some do bucket junto, quando quem subiu é quem está apagando
+      // — a regra do Storage não deixa apagar arquivo de outra pessoa.
+      try { if (alvo.caminho) await deleteObject(storageRef(storage, alvo.caminho)); } catch { /* fica no bucket */ }
+      showToast("Arte removida.");
+    } catch (err) { alert(friendlyFirestoreError(err)); }
+  });
+
   on("#btn-goto-acessos", "click", () => { session.acessos = null; session.acessosMes = mesAtual(); go("admin-acessos"); });
   on("#btn-back-admin10", "click", () => go("admin"));
   on("#acessos-mes", "change", e => { session.acessos = null; carregarAcessos(e.target.value); });

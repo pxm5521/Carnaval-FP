@@ -388,6 +388,35 @@ service cloud.firestore {
         allow read: if isSignedIn();
         allow write: if isAdmin() && edicaoNaoEncerrada(eid);
       }
+
+      // ---------- encomenda de peles e adesivos ----------
+      // O catálogo é lista de preços: qualquer pessoa logada lê, só a
+      // organização escreve.
+      match /loja/{id} {
+        allow read: if isSignedIn();
+        allow write: if isAdmin() && edicaoNaoEncerrada(eid);
+      }
+
+      // O PEDIDO de cada pessoa tem dinheiro dentro (o que ela deve e se já
+      // pagou), então segue o mesmo desenho de /financeiro: cada um lê o seu, a
+      // organização lê todos. A lista de campos é barreira de segurança, não
+      // organização — sem ela, o dono poderia gravar qualquer coisa num
+      // documento que o painel exibe como se fosse controle de caixa.
+      match /pedidos/{uid} {
+        allow read: if isAdmin() || (isSignedIn() && request.auth.uid == uid);
+
+        function camposDoDono() {
+          return request.resource.data.keys().hasOnly([
+            'quer', 'itens', 'total', 'pago', 'pagoEm',
+            'recebido', 'recebidoEm', 'recebidoPor', 'atualizadoEm'
+          ]);
+        }
+
+        allow create, update: if edicaoNaoEncerrada(eid) && (
+          isAdmin() || (isSignedIn() && request.auth.uid == uid && camposDoDono())
+        );
+        allow delete: if isAdmin();
+      }
       match /config/{id} {
         allow read: if isSignedIn();
         allow write: if isAdmin() && edicaoNaoEncerrada(eid);

@@ -435,6 +435,21 @@ td.cel-video a:hover { text-decoration: underline; }
 td.cel-video .link-btn { font-size: 12px; }
 td.cel-video a + .link-btn { margin-left: 8px; }
 td.cel-video .sem-video { color: var(--muted); }
+/* ---------- encomenda de peles e adesivos ---------- */
+.loja-artes { display: flex; gap: 12px; flex-wrap: wrap; margin: 10px 0 16px; }
+.loja-artes img {
+  max-width: 260px; max-height: 260px; border-radius: 12px; border: 1px solid var(--gridline);
+  background: var(--surface-2); display: block;
+}
+.loja-arte-fig { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.loja-grupo { font-weight: 700; background: var(--surface-2); }
+input.pedido-qtd { width: 72px; text-align: center; font-variant-numeric: tabular-nums; }
+input.loja-preco { width: 100px; text-align: right; }
+/* Rótulo com caixa de marcar: a caixa não pode esticar para a largura do campo
+   de texto, que é o que o CSS geral faz com todo input de formulário. */
+.check-linha { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 8px; cursor: pointer; }
+.check-linha input[type=checkbox] { width: auto; margin: 0; }
+
 /* Faixa dos vídeos: mesma forma da WikiBrega, cor do vídeo em vez da cor do
    bloco, para as duas não virarem a mesma mancha na tela. */
 .faixa-videos { background: linear-gradient(90deg, color-mix(in srgb, var(--video) 12%, transparent), color-mix(in srgb, var(--video) 3%, transparent)); }
