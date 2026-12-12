@@ -496,7 +496,7 @@ A **própria pessoa** remove: na área dela, cada lançamento tem um botão **Re
 
 **Como funciona a encomenda de peles e adesivos?** Painel admin → **Peles e adesivos**. A tela tem quatro partes:
 
-1. **Catálogo** — cada linha é um item que o batuqueiro pode pedir: tipo (Pele, Adesivo ou Outro), instrumento, tamanho e preço. Alterar um campo grava na hora, sem botão de salvar. Item que saiu de linha: desligue **À venda** em vez de remover — removendo, quem já pediu perde aquela linha do pedido.
+1. **Catálogo** — cada linha é um item que o batuqueiro pode pedir: tipo (**Nylon**, **Adesivo para couro** ou **Plástico para couro**), instrumento, tamanho e preço. Alterar um campo grava na hora, sem botão de salvar. Item que saiu de linha: desligue **À venda** em vez de remover — removendo, quem já pediu perde aquela linha do pedido.
 2. **Arte e aviso** — o JPG que aparece na caixa do batuqueiro (pode ser mais de um: a arte da pele e a do adesivo) e um texto livre com prazo, local de retirada, o que for.
 3. **Abrir / encerrar a encomenda** — enquanto aberta, a caixa aparece na área do batuqueiro e cada um muda o próprio pedido. Encerrada, quem já pediu continua vendo o que pediu, sem poder mexer, e quem não respondeu deixa de ver a caixa. Não dá para abrir sem nenhum item no catálogo.
 4. **O que encomendar e pedido de cada um** — a soma por item (a lista que vai para o fornecedor), quanto é no total, quem pagou, quem recebeu e quem ainda não respondeu. O botão **Baixar Excel** gera as duas abas: "Encomendar" e "Por pessoa".
@@ -504,6 +504,8 @@ A **própria pessoa** remove: na área dela, cada lançamento tem um botão **Re
 Do lado do batuqueiro, a caixa fica na área dele, abaixo do pagamento da anuidade: responde **Sim** ou **Não**, escolhe a quantidade de cada item, vê o total somado na hora, tem a **mesma chave Pix da anuidade** ali do lado e marca se já pagou e se já recebeu. A organização confere e também marca pelo painel — a tela guarda quem marcou a entrega e quando.
 
 O pedido fica em `/edicoes/{id}/pedidos/{uid}`, lido só pelo dono e pela organização (mesmo desenho do financeiro, porque envolve dinheiro). O catálogo fica em `/edicoes/{id}/loja`, lido por qualquer pessoa com cadastro — é lista de preço. Os dois são por carnaval: o ano que vem começa com catálogo em branco, sem herdar preço velho.
+
+> **Nomes de tipo da primeira versão.** A encomenda nasceu com "Pele", "Adesivo" e "Outro". Item cadastrado com esses nomes continua funcionando e **aparece com o nome de hoje** em todas as telas — nada se perde. Enquanto houver algum gravado com o nome antigo, o painel mostra um aviso com o botão **Atualizar os tipos**, que acerta o que está no banco de uma vez. Ele mexe só no tipo: instrumento, tamanho, preço e os pedidos já feitos ficam como estão. Para mudar essa lista de tipos no futuro, é a constante `GRUPOS_LOJA` no `app.js`, e o de-para dos nomes antigos é o `GRUPOS_LOJA_ANTIGOS` logo abaixo.
 
 > **Isso entrou no aviso de privacidade do rodapé.** O que a pessoa pediu, se pagou e se recebeu é visto por ela e pela organização, como os pagamentos da anuidade.
 

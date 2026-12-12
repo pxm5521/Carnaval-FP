@@ -2654,6 +2654,26 @@ function blocoPix({ aviso = true } = {}) {
    painel, e não fica escrito no código: os tamanhos e os preços mudam a cada
    ano, e ninguém deveria precisar de um programador para trocar um número.
    ============================================================ */
+/* Tipos de item da encomenda. A primeira versão saiu com "Pele", "Adesivo" e
+   "Outro" — nomes que a bateria não usa. Os nomes certos são estes, e os
+   antigos continuam sendo entendidos: o catálogo já cadastrado não se perde, e
+   o botão no painel troca os guardados de uma vez. */
+const GRUPOS_LOJA = ["Nylon", "Adesivo para couro", "Plástico para couro"];
+const GRUPOS_LOJA_ANTIGOS = {
+  "Pele": "Nylon",
+  "Adesivo": "Adesivo para couro",
+  "Outro": "Plástico para couro",
+};
+/* O tipo de um item, já com o nome de hoje. Tudo que mostra, agrupa ou exporta
+   passa por aqui — assim um item gravado antes da correção aparece com o nome
+   certo mesmo antes de alguém clicar no botão de atualizar. */
+function grupoDoItem(i) {
+  const bruto = String((i && i.grupo) || "").trim();
+  if (!bruto) return GRUPOS_LOJA[0];
+  return GRUPOS_LOJA_ANTIGOS[bruto] || bruto;
+}
+const itensComGrupoAntigo = () => lojaCache.filter(i => GRUPOS_LOJA_ANTIGOS[String(i.grupo || "").trim()]);
+
 const lojaItensAtivos = () => lojaCache.filter(i => i.ativo !== false);
 const lojaEstaAberta = () => !!(lojaConfigCache && lojaConfigCache.aberta);
 const arteDaLoja = () => ((lojaConfigCache && lojaConfigCache.arte) || []).filter(a => a && a.url);
@@ -2662,7 +2682,7 @@ function meuPedido() { return (fbUser && pedidosCache[fbUser.uid]) || null; }
    catálogo é digitado à mão pela organização — item sem tamanho não pode virar
    "Pele de Surdo undefined". */
 function rotuloDoItemLoja(i) {
-  return [i.grupo, i.instrumento && `de ${i.instrumento}`, i.tamanho].filter(Boolean).join(" ").trim() || "Item";
+  return [grupoDoItem(i), i.instrumento && `de ${i.instrumento}`, i.tamanho].filter(Boolean).join(" ").trim() || "Item";
 }
 function totalDoPedido(itens) {
   return lojaItensAtivos().reduce((t, i) => t + (Number((itens || {})[i.id]) || 0) * (Number(i.preco) || 0), 0);
@@ -2694,7 +2714,7 @@ function boxEncomenda(u) {
   const editavel = edicaoEditavel(ed) && lojaEstaAberta();
   const d = pedidoDraft();
   const itens = lojaItensAtivos();
-  const grupos = [...new Set(itens.map(i => (i.grupo || "Outros").trim() || "Outros"))];
+  const grupos = [...new Set(itens.map(grupoDoItem))];
   const total = totalDoPedido(d.itens);
   const unidades = unidadesDoPedido(d.itens);
   const salvando = session.pedidoSalvando;
@@ -2748,7 +2768,7 @@ function boxEncomenda(u) {
           ${grupos.map(g => `
             <tbody>
               ${grupos.length > 1 ? `<tr><td colspan="4" class="loja-grupo">${esc(g)}</td></tr>` : ""}
-              ${itens.filter(i => ((i.grupo || "Outros").trim() || "Outros") === g).map(linhaItem).join("")}
+              ${itens.filter(i => grupoDoItem(i) === g).map(linhaItem).join("")}
             </tbody>`).join("")}
           <tfoot>
             <tr>
@@ -2772,7 +2792,7 @@ function boxEncomenda(u) {
         ${gravado && gravado.pago && gravado.pagoEm ? `<p class="hint" style="margin:4px 0 0;">Marcado em ${esc(dataHoraBRdoCarimbo(gravado.pagoEm))}.</p>` : ""}
         <label class="check-linha">
           <input type="checkbox" id="pedido-recebido" ${d.recebido ? "checked" : ""} ${editavel ? "" : "disabled"}>
-          Já recebi a pele / o adesivo
+          Já recebi o que pedi
         </label>
         ${gravado && gravado.recebido && gravado.recebidoEm ? `<p class="hint" style="margin:4px 0 0;">Entrega marcada em ${esc(dataHoraBRdoCarimbo(gravado.recebidoEm))}${gravado.recebidoPor ? ` por ${esc(nomeDeUid(gravado.recebidoPor))}` : ""}.</p>` : ""}
       </div>
@@ -6217,6 +6237,12 @@ function viewAdminLoja() {
       <div class="card-head">
         <div><h2>Catálogo</h2><p class="card-sub" style="margin-bottom:0">Cada linha é um item que o batuqueiro pode pedir. Alterar um campo grava na hora.</p></div>
       </div>
+      ${itensComGrupoAntigo().length && editavel ? `
+      <p class="hint" style="border-left:3px solid var(--warning); padding-left:10px;">
+        <b>${itensComGrupoAntigo().length} ${itensComGrupoAntigo().length === 1 ? "item está" : "itens estão"} com o nome de tipo antigo</b>
+        (Pele, Adesivo, Outro). A tela já mostra o nome novo para todo mundo; o botão abaixo acerta também o que está gravado.
+        <button class="btn-secondary btn-sm" id="btn-loja-renomear-grupos" style="margin-left:8px;">Atualizar os tipos</button>
+      </p>` : ""}
       <div class="table-scroll">
         <table>
           <thead><tr><th>Tipo</th><th>Instrumento</th><th>Tamanho</th><th class="center">Preço</th><th class="center">À venda</th><th></th></tr></thead>
@@ -6224,7 +6250,7 @@ function viewAdminLoja() {
             ${lojaCache.map(i => `
               <tr>
                 <td><select class="loja-campo" data-loja-id="${i.id}" data-campo="grupo" ${editavel ? "" : "disabled"}>
-                  ${["Pele", "Adesivo", "Outro"].map(g => `<option ${((i.grupo || "Pele") === g) ? "selected" : ""}>${g}</option>`).join("")}
+                  ${[...new Set([...GRUPOS_LOJA, grupoDoItem(i)])].map(g => `<option ${(grupoDoItem(i) === g) ? "selected" : ""}>${esc(g)}</option>`).join("")}
                 </select></td>
                 <td><input type="text" class="loja-campo" data-loja-id="${i.id}" data-campo="instrumento" value="${esc(i.instrumento || "")}" placeholder="Tamborim" ${editavel ? "" : "disabled"}></td>
                 <td><input type="text" class="loja-campo" data-loja-id="${i.id}" data-campo="tamanho" value="${esc(i.tamanho || "")}" placeholder='10"' ${editavel ? "" : "disabled"}></td>
@@ -6239,7 +6265,7 @@ function viewAdminLoja() {
       <div class="add-pay-form open" style="margin-top:14px;">
         <p class="card-sub" style="margin:0 0 10px;">Acrescentar item</p>
         <div class="filter-row" style="align-items:flex-end;">
-          <div><label>Tipo</label><select id="novo-loja-grupo"><option>Pele</option><option>Adesivo</option><option>Outro</option></select></div>
+          <div><label>Tipo</label><select id="novo-loja-grupo">${GRUPOS_LOJA.map(g => `<option>${esc(g)}</option>`).join("")}</select></div>
           <div><label>Instrumento</label><input type="text" id="novo-loja-instrumento" placeholder="Tamborim"></div>
           <div><label>Tamanho</label><input type="text" id="novo-loja-tamanho" placeholder='10"'></div>
           <div><label>Preço (R$)</label><input type="number" id="novo-loja-preco" min="0" step="0.01" placeholder="0,00"></div>
@@ -8010,6 +8036,21 @@ function wireEvents() {
   /* ---- painel: peles e adesivos ---- */
   on("#btn-goto-loja", "click", () => go("admin-loja"));
   on("#btn-exportar-encomenda", "click", exportarEncomendaXLSX);
+  /* Troca os nomes antigos de tipo pelos de hoje no que está GRAVADO. Só mexe
+     no campo do tipo: instrumento, tamanho, preço e os pedidos já feitos ficam
+     como estão — era esse o medo de quem já cadastrou o catálogo inteiro. */
+  on("#btn-loja-renomear-grupos", "click", async () => {
+    const eid = edicaoCtxId();
+    const alvos = itensComGrupoAntigo();
+    if (!eid || !alvos.length) return;
+    if (!confirm(`Atualizar o tipo de ${alvos.length} ${alvos.length === 1 ? "item" : "itens"}?\n\nPele vira Nylon, Adesivo vira Adesivo para couro e Outro vira Plástico para couro. Instrumento, tamanho, preço e os pedidos já feitos não mudam.`)) return;
+    try {
+      const lote = writeBatch(db);
+      alvos.forEach(i => lote.update(P.lojaItem(eid, i.id), { grupo: grupoDoItem(i) }));
+      await lote.commit();
+      showToast(`${alvos.length} ${alvos.length === 1 ? "item atualizado" : "itens atualizados"}.`);
+    } catch (err) { alert(friendlyFirestoreError(err)); }
+  });
   on("#btn-back-admin11", "click", () => go("admin"));
   on("#btn-loja-abrir", "click", async () => {
     const eid = edicaoCtxId();
@@ -8046,7 +8087,7 @@ function wireEvents() {
     const repetido = lojaCache.some(i =>
       (i.instrumento || "").trim().toLowerCase() === instrumento.toLowerCase()
       && (i.tamanho || "").trim().toLowerCase() === tamanho.toLowerCase()
-      && (i.grupo || "") === grupo);
+      && grupoDoItem(i) === grupo);
     if (repetido && !confirm("Já existe um item igual no catálogo. Acrescentar assim mesmo?")) return;
     try {
       await addDoc(P.loja(eid), {

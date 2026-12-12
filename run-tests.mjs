@@ -4094,11 +4094,14 @@ async function main() {
     await page.click('#btn-add-loja');
     await page.waitForTimeout(800);
   };
-  await addItem('Pele', 'Tamborim', '10"', 45);
-  await addItem('Adesivo', 'Surdo', '18"', 12);
+  await addItem('Nylon', 'Tamborim', '10"', 45);
+  await addItem('Adesivo para couro', 'Surdo', '18"', 12);
   const catalogo = await page.evaluate(() => Object.values(window.__mock.dumpStore()['edicoes/2028-1/loja'] || {}));
   ok('O catálogo grava instrumento, tamanho e preço', catalogo.length === 2
      && catalogo.some(i => i.instrumento === 'Tamborim' && i.tamanho === '10"' && i.preco === 45));
+  ok('Com os nomes de tipo que a bateria usa', await page.evaluate(() =>
+     [...document.querySelectorAll('#novo-loja-grupo option')].map(o => o.textContent).join('|')
+       === 'Nylon|Adesivo para couro|Plástico para couro'));
   ok('Item sem preço é recusado', await (async () => {
     await page.fill('#novo-loja-instrumento', 'Caixa');
     await page.fill('#novo-loja-tamanho', '12"');
@@ -4243,6 +4246,46 @@ async function main() {
   const abasEncomenda = parteDoXlsx(arquivoEncomenda, 'xl/workbook.xml');
   ok('Com uma aba do que encomendar e outra por pessoa',
      abasEncomenda.includes('Encomendar') && abasEncomenda.includes('Por pessoa'));
+
+  // ---- catálogo cadastrado com os nomes antigos ----
+  // A primeira versão saiu com "Pele", "Adesivo" e "Outro". Quem já tinha
+  // cadastrado o catálogo inteiro não pode perder nada na correção.
+  const idAntigo = await page.evaluate(async () => {
+    const fb = await import('./firebase-init.mock.js');
+    const ref = await fb.addDoc(fb.collection(fb.db, 'edicoes', '2028-1', 'loja'),
+      { grupo: 'Pele', instrumento: 'Repique', tamanho: '12"', preco: 60, ativo: true, ordem: 9 });
+    return ref.id;
+  });
+  await page.waitForTimeout(1000);
+  const linhaAntiga = await page.evaluate(id => {
+    const sel = document.querySelector(`select[data-loja-id="${id}"]`);
+    const linha = sel && sel.closest('tr');
+    return {
+      selecionado: sel ? sel.value : null,
+      preco: linha ? linha.querySelector('[data-campo="preco"]').value : null,
+      instrumento: linha ? linha.querySelector('[data-campo="instrumento"]').value : null,
+    };
+  }, idAntigo);
+  ok('Item gravado com o nome antigo aparece com o nome novo', linhaAntiga.selecionado === 'Nylon');
+  ok('Sem perder instrumento nem preço',
+     linhaAntiga.instrumento === 'Repique' && linhaAntiga.preco === '60');
+  ok('E o painel avisa que há tipo antigo gravado',
+     (await appHtml(page)).includes('com o nome de tipo antigo'));
+  await page.click('#btn-loja-renomear-grupos');
+  await page.waitForTimeout(1200);
+  const depoisDoRenomeio = await page.evaluate(id =>
+    (window.__mock.dumpStore()['edicoes/2028-1/loja'] || {})[id], idAntigo);
+  ok('O botão troca o tipo no que está gravado', depoisDoRenomeio.grupo === 'Nylon');
+  ok('E não mexe em instrumento, tamanho nem preço',
+     depoisDoRenomeio.instrumento === 'Repique' && depoisDoRenomeio.tamanho === '12"' && depoisDoRenomeio.preco === 60);
+  ok('Sumindo o aviso quando não há mais o que atualizar',
+     !(await appHtml(page)).includes('com o nome de tipo antigo'));
+  // tira o item extra para o resto da seção seguir como estava
+  await page.evaluate(async id => {
+    const fb = await import('./firebase-init.mock.js');
+    await fb.deleteDoc(fb.doc(fb.db, 'edicoes', '2028-1', 'loja', id));
+  }, idAntigo);
+  await page.waitForTimeout(800);
 
   // encerrar: quem pediu continua vendo, sem poder mexer
   await page.click('#btn-loja-abrir');
