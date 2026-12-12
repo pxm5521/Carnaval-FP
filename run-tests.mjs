@@ -4116,6 +4116,13 @@ async function main() {
   await page.waitForTimeout(900);
   ok('Com catálogo, a encomenda abre', await page.evaluate(() =>
      ((window.__mock.dumpStore()['edicoes/2028-1/config'] || {}).loja || {}).aberta === true));
+  // uma arte, para conferir a miniatura e a ampliação na caixa do batuqueiro
+  await page.evaluate(async () => {
+    const fb = await import('./firebase-init.mock.js');
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    await fb.setDoc(fb.doc(fb.db, 'edicoes', '2028-1', 'config', 'loja'), { arte: [{ url: png, caminho: 'loja/2028-1/x/arte.png' }] }, { merge: true });
+  });
+  await page.waitForTimeout(700);
   await page.fill('#loja-observacao', 'Retirar no ensaio de sábado.');
   await page.click('#btn-loja-salvar-obs');
   await page.waitForTimeout(700);
@@ -4132,14 +4139,27 @@ async function main() {
 
   await page.click('#pedido-radio-quer .radio-pill[data-val="sim"]');
   await page.waitForTimeout(700);
-  const camposQtd = await page.$$('[data-item-pedido]');
-  ok('Respondendo Sim, aparecem os itens com campo de quantidade', camposQtd.length === 2);
+  ok('Respondendo Sim, aparece a linha para escolher o item',
+     !!(await page.$('#pedido-novo-item')) && !!(await page.$('#btn-pedido-acrescentar')));
+  ok('Com os itens do catálogo para escolher', await page.evaluate(() =>
+     document.querySelectorAll('#pedido-novo-item option').length === 2));
   // A escolha tem que ficar destacada: sem isso a pessoa clica em Sim, a
   // tabela abre e nenhuma das duas opções parece marcada.
   ok('A opção escolhida fica destacada na tela', await page.evaluate(() => {
     const ativo = document.querySelector('#pedido-radio-quer .radio-pill.active');
     return !!ativo && ativo.dataset.val === 'sim';
   }));
+  ok('A arte entra como miniatura, não ocupando a tela inteira', await page.evaluate(() => {
+    const img = document.querySelector('.loja-arte-botao img');
+    return !!img && img.getBoundingClientRect().width <= 160;
+  }));
+  // Miniatura sem jeito de ampliar não serve: a arte é o que a pessoa quer ver.
+  await page.click('.loja-arte-botao');
+  await page.waitForTimeout(600);
+  ok('Clicar na miniatura abre a arte grande', !!(await page.$('.lightbox img')));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(500);
+  ok('Esc fecha a arte', !(await page.$('.lightbox')));
   ok('A chave Pix aparece dentro da caixa da encomenda', await page.evaluate(() => {
     const caixa = [...document.querySelectorAll('.card')].find(c => c.textContent.includes('Vai querer comprar'));
     return !!caixa && !!caixa.querySelector('.pix-box');
@@ -4152,9 +4172,25 @@ async function main() {
     const loja = window.__mock.dumpStore()['edicoes/2028-1/loja'] || {};
     return Object.entries(loja).find(([, i]) => i.instrumento === 'Surdo')[0];
   });
-  await page.fill(`[data-item-pedido="${idPele}"]`, '2');
-  await page.waitForTimeout(300);
-  await page.fill(`[data-item-pedido="${idAdesivo}"]`, '3');
+  // A lista inteira na tela fazia rolar quarenta tamanhos para pedir uma pele:
+  // agora é uma linha por vez, escolhida e acrescentada.
+  ok('Antes de acrescentar, não há linha nenhuma de item',
+     (await page.$$('[data-item-pedido]')).length === 0);
+  await page.selectOption('#pedido-novo-item', idPele);
+  await page.fill('#pedido-nova-qtd', '2');
+  await page.click('#btn-pedido-acrescentar');
+  await page.waitForTimeout(800);
+  ok('Acrescentar cria a linha do item escolhido',
+     (await page.$$('[data-item-pedido]')).length === 1);
+  await page.selectOption('#pedido-novo-item', idAdesivo);
+  await page.fill('#pedido-nova-qtd', '3');
+  await page.click('#btn-pedido-acrescentar');
+  await page.waitForTimeout(800);
+  ok('E dá para acrescentar outra linha, de outro tipo',
+     (await page.$$('[data-item-pedido]')).length === 2);
+  ok('O item já escolhido sai da lista de escolher', await page.evaluate(ids =>
+     [...document.querySelectorAll('#pedido-novo-item option')].every(o => !ids.includes(o.value)),
+     [idPele, idAdesivo]));
   await page.waitForTimeout(400);
   const totalNaTela = await page.evaluate(() => document.querySelector('#pedido-total').textContent);
   ok('O total soma sozinho na tela (2×45 + 3×12 = 126)', /126/.test(totalNaTela));

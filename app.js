@@ -254,6 +254,9 @@ const session = {
   wikiFotoAberta: null,       // { verbeteId, midiaId } da foto aberta em tela cheia
   videosBusca: "",
   videosTodos: false,         // na tela de vídeos, mostrar também outros carnavais
+  imagemAberta: null,         // url da arte da encomenda aberta em tela cheia
+  pedidoNovoItem: "",         // item escolhido na linha de acrescentar
+  pedidoNovaQtd: 1,
   pedidoDraft: null,          // rascunho da encomenda de peles e adesivos
   pedidoSalvando: false,
   lojaSubindoArte: false,
@@ -594,6 +597,9 @@ function limparEstadoDeSessao() {
     historicoBusy: false,
     videosBusca: "",
     videosTodos: false,
+    imagemAberta: null,
+    pedidoNovoItem: "",
+    pedidoNovaQtd: 1,
     pedidoDraft: null,
     pedidoSalvando: false,
     lojaSubindoArte: false,
@@ -2127,6 +2133,7 @@ function viewBatuqueiro() {
 
     <!-- BOX 2b: ENCOMENDA DE PELES E ADESIVOS -->
     ${boxEncomenda(u)}
+    ${visualizadorDeImagem()}
 
     <!-- BOX 3: PRESENÇA EM ENSAIOS -->
     <div class="card">
@@ -2719,15 +2726,26 @@ function boxEncomenda(u) {
   const unidades = unidadesDoPedido(d.itens);
   const salvando = session.pedidoSalvando;
 
-  const linhaItem = i => `
+  // Só os itens que a pessoa escolheu viram linha. A lista inteira na tela
+  // obrigava a rolar quarenta tamanhos para pedir uma pele — e, num celular, a
+  // maioria desistia antes de chegar no total.
+  const escolhidos = itens
+    .filter(i => (Number(d.itens[i.id]) || 0) > 0)
+    .map(i => ({ item: i, qtd: Number(d.itens[i.id]) || 0 }));
+  const disponiveis = itens.filter(i => !(Number(d.itens[i.id]) > 0));
+  const escolhaAtual = disponiveis.some(i => i.id === session.pedidoNovoItem)
+    ? session.pedidoNovoItem : (disponiveis[0] ? disponiveis[0].id : "");
+
+  const linhaEscolhida = ({ item, qtd }) => `
     <tr>
-      <td class="name-cell cell-wrap">${esc(rotuloDoItemLoja(i))}</td>
-      <td class="center">${currency(Number(i.preco) || 0)}</td>
+      <td class="name-cell cell-wrap">${esc(rotuloDoItemLoja(item))}</td>
+      <td class="center">${currency(Number(item.preco) || 0)}</td>
       <td class="center">
-        <input type="number" class="pedido-qtd" data-item-pedido="${i.id}" min="0" max="20" step="1"
-               value="${Number(d.itens[i.id]) || 0}" ${editavel ? "" : "disabled"} aria-label="Quantidade de ${esc(rotuloDoItemLoja(i))}">
+        <input type="number" class="pedido-qtd" data-item-pedido="${item.id}" min="1" max="20" step="1"
+               value="${qtd}" ${editavel ? "" : "disabled"} aria-label="Quantidade de ${esc(rotuloDoItemLoja(item))}">
       </td>
-      <td class="center">${currency((Number(d.itens[i.id]) || 0) * (Number(i.preco) || 0))}</td>
+      <td class="center">${currency(qtd * (Number(item.preco) || 0))}</td>
+      <td class="row-actions">${editavel ? `<button class="btn-ghost btn-sm" data-remover-item-pedido="${item.id}">Remover</button>` : ""}</td>
     </tr>`;
 
   return `
@@ -2747,9 +2765,10 @@ function boxEncomenda(u) {
       ${arteDaLoja().length ? `
       <div class="loja-artes">
         ${arteDaLoja().map(a => `
-          <a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer" title="Abrir a arte em tamanho grande">
-            <img src="${esc(a.url)}" alt="${esc(a.legenda || "Arte da pele")}" loading="lazy">
-          </a>`).join("")}
+          <button class="loja-arte-botao" data-ampliar-imagem="${esc(a.url)}" title="Clique para ver a arte grande">
+            <img src="${esc(a.url)}" alt="${esc(a.legenda || "Arte da encomenda")}" loading="lazy">
+          </button>`).join("")}
+        <span class="hint loja-arte-dica">Clique na arte para ver grande.</span>
       </div>` : ""}
 
       ${!editavel ? resumoDoMeuPedido(gravado) : (!itens.length ? `<p class="hint">A organização ainda não cadastrou os tamanhos e preços. Assim que cadastrar, eles aparecem aqui.</p>` : `
@@ -2762,24 +2781,43 @@ function boxEncomenda(u) {
       </div>
 
       ${d.quer === "sim" ? `
+      <div class="filter-row pedido-acrescentar" style="align-items:flex-end;">
+        <div style="flex:1; min-width:220px;">
+          <label for="pedido-novo-item">Item</label>
+          <select id="pedido-novo-item" ${disponiveis.length ? "" : "disabled"}>
+            ${disponiveis.length
+              ? grupos.filter(g => disponiveis.some(i => grupoDoItem(i) === g)).map(g => `
+                  <optgroup label="${esc(g)}">
+                    ${disponiveis.filter(i => grupoDoItem(i) === g).map(i => `
+                      <option value="${i.id}" ${i.id === escolhaAtual ? "selected" : ""}>${esc(rotuloDoItemLoja(i))} — ${esc(currency(Number(i.preco) || 0))}</option>`).join("")}
+                  </optgroup>`).join("")
+              : `<option value="">Você já escolheu todos os itens da lista</option>`}
+          </select>
+        </div>
+        <div>
+          <label for="pedido-nova-qtd">Quantas</label>
+          <input type="number" id="pedido-nova-qtd" class="pedido-qtd" min="1" max="20" step="1" value="${Number(session.pedidoNovaQtd) || 1}" ${disponiveis.length ? "" : "disabled"}>
+        </div>
+        <button class="btn-primary btn-sm" id="btn-pedido-acrescentar" ${disponiveis.length ? "" : "disabled"}>Acrescentar</button>
+      </div>
+
+      ${escolhidos.length ? `
       <div class="table-scroll">
         <table>
-          <thead><tr><th>Item</th><th class="center">Preço</th><th class="center">Quantas</th><th class="center">Subtotal</th></tr></thead>
-          ${grupos.map(g => `
-            <tbody>
-              ${grupos.length > 1 ? `<tr><td colspan="4" class="loja-grupo">${esc(g)}</td></tr>` : ""}
-              ${itens.filter(i => grupoDoItem(i) === g).map(linhaItem).join("")}
-            </tbody>`).join("")}
+          <thead><tr><th>Item</th><th class="center">Preço</th><th class="center">Quantas</th><th class="center">Subtotal</th><th></th></tr></thead>
+          <tbody id="pedido-tbody">${escolhidos.map(linhaEscolhida).join("")}</tbody>
           <tfoot>
             <tr>
               <td><b>Total</b></td>
               <td class="center">—</td>
               <td class="center"><b id="pedido-unidades">${unidades}</b></td>
               <td class="center"><b id="pedido-total">${currency(total)}</b></td>
+              <td></td>
             </tr>
           </tfoot>
         </table>
-      </div>
+      </div>`
+      : `<p class="hint">Escolha o item e a quantidade acima e clique em <b>Acrescentar</b>. Dá para acrescentar quantas linhas quiser.</p>`}
 
       ${blocoPix({ aviso: false })}
       <p class="hint">Mesma chave da anuidade. Faça o Pix do valor acima e marque abaixo que pagou.</p>
@@ -3327,6 +3365,22 @@ function nomeDeArquivoDaMidia(m) {
    do verbete, e duplicar o visualizador criaria dois estados para a mesma
    coisa. Fecha no X, no clique fora e no Esc; as setas andam pelas fotos
    daquele verbete, que é o que se espera de uma galeria. */
+/* Imagem em tela cheia para a arte da encomenda. É irmão do visualizador da
+   WikiBrega, mas separado de propósito: aquele navega entre as fotos de um
+   verbete e depende do cache de mídias; aqui é uma imagem só, vinda da
+   configuração da edição. Os dois usam o mesmo CSS. */
+function visualizadorDeImagem() {
+  const url = session.imagemAberta;
+  if (!url) return "";
+  return `
+    <div class="lightbox" data-fundo-imagem="1">
+      <div class="lightbox-caixa">
+        <img src="${esc(url)}" alt="Arte da encomenda">
+      </div>
+      <button class="lightbox-fechar" data-fechar-imagem="1" title="Fechar (Esc)" aria-label="Fechar">&times;</button>
+    </div>`;
+}
+
 function visualizadorDeFoto() {
   const alvo = session.wikiFotoAberta;
   if (!alvo) return "";
@@ -6222,10 +6276,11 @@ function viewAdminLoja() {
       <div class="loja-artes">
         ${arteDaLoja().map((a, i) => `
           <figure class="loja-arte-fig">
-            <a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer"><img src="${esc(a.url)}" alt="${esc(a.legenda || "Arte")}" loading="lazy"></a>
+            <button class="loja-arte-botao" data-ampliar-imagem="${esc(a.url)}" title="Clique para ver a arte grande"><img src="${esc(a.url)}" alt="${esc(a.legenda || "Arte")}" loading="lazy"></button>
             ${editavel ? `<figcaption><button class="btn-ghost btn-sm" data-remover-arte="${i}">Remover</button></figcaption>` : ""}
           </figure>`).join("")}
       </div>` : `<p class="hint">Nenhuma arte enviada ainda.</p>`}
+      ${visualizadorDeImagem()}
       ${editavel ? `
       <div class="filter-row" style="align-items:flex-end;">
         <div><label for="loja-arquivo">Enviar arte (JPG ou PNG)</label><input type="file" id="loja-arquivo" accept="image/*"></div>
@@ -7646,11 +7701,41 @@ function wireEvents() {
     // para o que já estava digitado nos campos não se perder.
     renderExterno();
   });
+  onAll("[data-ampliar-imagem]", "click", el => { session.imagemAberta = el.dataset.ampliarImagem; render(); });
+  onAll("[data-fechar-imagem]", "click", () => { session.imagemAberta = null; render(); });
+  document.querySelectorAll("[data-fundo-imagem]").forEach(el => el.addEventListener("click", e => {
+    // Só o fundo fecha; clique na própria imagem, não.
+    if (e.target === el) { session.imagemAberta = null; render(); }
+  }));
+
+  on("#pedido-novo-item", "change", e => { session.pedidoNovoItem = e.target.value; });
+  on("#pedido-nova-qtd", "input", e => { session.pedidoNovaQtd = e.target.value; });
+  on("#btn-pedido-acrescentar", "click", () => {
+    const sel = $("#pedido-novo-item");
+    const id = sel ? sel.value : "";
+    if (!id) return;
+    const campo = $("#pedido-nova-qtd");
+    const n = Math.max(1, Math.min(20, Math.floor(Number(campo ? campo.value : 1) || 1)));
+    const d = pedidoDraft();
+    // Item que já está na lista soma em vez de criar linha repetida: duas
+    // linhas da mesma pele confundiriam na hora de conferir a entrega.
+    const antes = Number(d.itens[id]) || 0;
+    d.itens[id] = Math.min(20, antes + n);
+    session.pedidoNovoItem = "";
+    session.pedidoNovaQtd = 1;
+    if (antes) showToast("Esse item já estava na sua lista — somei a quantidade.");
+    render();
+  });
+  onAll("[data-remover-item-pedido]", "click", el => {
+    const d = pedidoDraft();
+    delete d.itens[el.dataset.removerItemPedido];
+    render();
+  });
   onAll("[data-item-pedido]", "input", el => {
     const id = el.dataset.itemPedido;
     // Quantidade é número inteiro e não negativa: o campo do navegador aceita
     // "-3" e "2e4" digitados na unha, e isso vira total negativo no caixa.
-    const n = Math.max(0, Math.min(20, Math.floor(Number(el.value) || 0)));
+    const n = Math.max(1, Math.min(20, Math.floor(Number(el.value) || 1)));
     pedidoDraft().itens[id] = n;
     // Só o total é recalculado na hora; redesenhar a tela inteira a cada tecla
     // tiraria o foco do campo que está sendo digitado.
@@ -8958,7 +9043,9 @@ function onAll(sel, evt, fn) { document.querySelectorAll(sel).forEach(el => el.a
 /* Esc fecha a foto em tela cheia. Registrado uma única vez, no documento: por
    render seriam dezenas de listeners empilhados na mesma tecla. */
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && session.wikiFotoAberta) { session.wikiFotoAberta = null; render(); }
+  if (e.key !== "Escape") return;
+  if (session.wikiFotoAberta) { session.wikiFotoAberta = null; render(); return; }
+  if (session.imagemAberta) { session.imagemAberta = null; render(); }
 });
 
 /* boot inicial: mostra tela de carregamento até o primeiro onAuthStateChanged responder */
