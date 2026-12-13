@@ -505,6 +505,8 @@ Do lado do batuqueiro, a caixa fica na área dele, abaixo do pagamento da anuida
 
 O pedido fica em `/edicoes/{id}/pedidos/{uid}`, lido só pelo dono e pela organização (mesmo desenho do financeiro, porque envolve dinheiro). O catálogo fica em `/edicoes/{id}/loja`, lido por qualquer pessoa com cadastro — é lista de preço. Os dois são por carnaval: o ano que vem começa com catálogo em branco, sem herdar preço velho.
 
+> **O botão Copiar a chave Pix.** Ele tenta copiar de dois jeitos: pela API moderna do navegador e, se ela estiver bloqueada (acontece no navegador embutido do WhatsApp e em celular antigo), por um campo escondido. Não dando nenhum dos dois, aparece a chave numa caixa para copiar à mão. A chave na tela também seleciona inteira com um toque longo. Se alguém disser que teve de digitar a chave, peça o nome do navegador: é o dado que falta para saber se sobrou algum caso.
+
 > **Nomes de tipo da primeira versão.** A encomenda nasceu com "Pele", "Adesivo" e "Outro". Item cadastrado com esses nomes continua funcionando e **aparece com o nome de hoje** em todas as telas — nada se perde. Enquanto houver algum gravado com o nome antigo, o painel mostra um aviso com o botão **Atualizar os tipos**, que acerta o que está no banco de uma vez. Ele mexe só no tipo: instrumento, tamanho, preço e os pedidos já feitos ficam como estão. Para mudar essa lista de tipos no futuro, é a constante `GRUPOS_LOJA` no `app.js`, e o de-para dos nomes antigos é o `GRUPOS_LOJA_ANTIGOS` logo abaixo.
 
 > **Isso entrou no aviso de privacidade do rodapé.** O que a pessoa pediu, se pagou e se recebeu é visto por ela e pela organização, como os pagamentos da anuidade.

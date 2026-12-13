@@ -1761,7 +1761,7 @@ async function main() {
   await page.waitForTimeout(300);
   html = await appHtml(page);
   ok('A chave Pix aparece na área de pagamento do batuqueiro', html.includes('bateria@pix.com'));
-  ok('Com botão para copiar', html.includes('btn-copiar-pix'));
+  ok('Com botão para copiar', html.includes('data-copiar-pix'));
   ok('E a instrução de que o pix só conta depois de registrado', html.includes('só entra na sua conta o que for registrado'));
 
   // A chave é a informação mais procurada da tela: tem que aparecer em TODOS os
@@ -4160,6 +4160,35 @@ async function main() {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(500);
   ok('Esc fecha a arte', !(await page.$('.lightbox')));
+  // Com a encomenda, passaram a existir DOIS botões de copiar a chave na mesma
+  // tela. Ligado por id, só o primeiro funcionava: quem clicou no da encomenda
+  // teve de digitar a chave à mão.
+  ok('Os dois botões de copiar a chave existem, sem id repetido', await page.evaluate(() =>
+     document.querySelectorAll('[data-copiar-pix]').length === 2
+     && document.querySelectorAll('#btn-copiar-pix').length === 0));
+  ok('O botão de copiar DA ENCOMENDA copia a chave', await page.evaluate(async () => {
+    window.__copiado = null;
+    // o navegador de teste não tem área de transferência: finjo uma
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: t => { window.__copiado = t; return Promise.resolve(); } },
+    });
+    const caixa = [...document.querySelectorAll('.card')].find(c => c.textContent.includes('Vai querer comprar'));
+    caixa.querySelector('[data-copiar-pix]').click();
+    await new Promise(r => setTimeout(r, 300));
+    return window.__copiado;
+  }) === 'bateria@pix.com');
+  // Guarda geral: id repetido na mesma tela é o defeito que acabou de acontecer
+  // com o botão de copiar o Pix. Uma caixa nova é a hora em que isso aparece.
+  ok('Nenhum id se repete na área do batuqueiro', await page.evaluate(() => {
+    const vistos = new Set(), repetidos = [];
+    document.querySelectorAll('#app [id]').forEach(el => {
+      if (vistos.has(el.id)) repetidos.push(el.id);
+      vistos.add(el.id);
+    });
+    if (repetidos.length) console.warn('ids repetidos:', repetidos.join(', '));
+    return repetidos.length === 0;
+  }));
   ok('A chave Pix aparece dentro da caixa da encomenda', await page.evaluate(() => {
     const caixa = [...document.querySelectorAll('.card')].find(c => c.textContent.includes('Vai querer comprar'));
     return !!caixa && !!caixa.querySelector('.pix-box');

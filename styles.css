@@ -345,7 +345,10 @@
   /* Sem chave cadastrada o bloco continua existindo, em tom de aviso: antes a
      área inteira sumia e ninguém descobria que faltava cadastrar. */
   .pix-box-vazio { border-style: dashed; background: var(--warning-bg); }
-  .pix-box .pix-chave { font-weight: 700; font-size: 15px; word-break: break-all; }
+  .pix-box /* user-select: all — no celular, um toque longo seleciona a chave inteira em
+   vez de uma palavra. É a saída de quem está num navegador que não deixa o
+   botão copiar funcionar. */
+.pix-chave { font-weight: 700; font-size: 15px; word-break: break-all; user-select: all; -webkit-user-select: all; }
 
   /* ---------- rodapé com o aviso de privacidade ---------- */
   .rodape {

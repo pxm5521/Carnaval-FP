@@ -2644,7 +2644,7 @@ function blocoPix({ aviso = true } = {}) {
         <div class="hint">Chave Pix da bateria</div>
         <div class="pix-chave">${esc(chave)}</div>
       </div>
-      <button class="btn-secondary btn-sm" id="btn-copiar-pix">Copiar</button>
+      <button class="btn-secondary btn-sm" data-copiar-pix="1">Copiar</button>
     </div>
     ${aviso ? `<p class="hint">Faça o pix por aqui e depois registre o pagamento abaixo — só entra na sua conta o que for registrado.</p>` : ""}`;
 }
@@ -7799,16 +7799,18 @@ function wireEvents() {
     session.pedidoSalvando = false; render();
   });
 
-  on("#btn-copiar-pix", "click", async () => {
+  /* Copiar a chave Pix. onAll, não on: desde a encomenda de peles existe MAIS
+     DE UM botão de copiar na mesma tela (anuidade e encomenda), e o on()
+     liga só no primeiro que encontra — o de baixo não fazia nada ao ser
+     clicado, e quem tentou copiar dali teve de digitar a chave à mão. */
+  onAll("[data-copiar-pix]", "click", async () => {
     const valor = chavePixDaEdicao();
-    try {
-      await navigator.clipboard.writeText(valor);
-      showToast("Chave Pix copiada!");
-    } catch {
-      // Navegador sem permissão de área de transferência (acontece em alguns
-      // celulares): mostra a chave para copiar à mão em vez de falhar calado.
-      alert("Copie a chave Pix:\n\n" + valor);
-    }
+    if (!valor) return;
+    if (await copiarTexto(valor)) showToast("Chave Pix copiada!");
+    // Último caso: o navegador não deixa copiar por código (acontece no
+    // navegador de dentro do WhatsApp). Mostrar a chave é melhor que falhar
+    // calado — dá para selecionar e copiar daí.
+    else alert("Seu navegador não deixou copiar sozinho. Copie a chave Pix:\n\n" + valor);
   });
   on("#btn-toggle-addpay", "click", () => {
     session.addPayOpenFor = session.addPayOpenFor === fbUser.uid ? null : fbUser.uid;
@@ -9035,6 +9037,35 @@ function wireEvents() {
       } catch (err) { alert(friendlyFirestoreError(err)); }
     });
   });
+}
+
+/* Copiar texto para a área de transferência. Dois caminhos porque um só não
+   cobre os celulares da bateria: a API moderna (navigator.clipboard) exige
+   página segura e permissão, e é bloqueada em navegador embutido de aplicativo;
+   o caminho antigo (campo escondido + execCommand) ainda funciona lá. Devolve
+   true se copiou. */
+async function copiarTexto(texto) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(texto);
+      return true;
+    }
+  } catch { /* cai no caminho antigo */ }
+  try {
+    const campo = document.createElement("textarea");
+    campo.value = texto;
+    // Fora da tela, mas não display:none — campo escondido assim não é
+    // selecionável, e sem seleção não há o que copiar.
+    campo.setAttribute("readonly", "");
+    campo.style.position = "fixed";
+    campo.style.top = "-1000px";
+    document.body.appendChild(campo);
+    campo.select();
+    campo.setSelectionRange(0, texto.length);
+    const deu = document.execCommand("copy");
+    document.body.removeChild(campo);
+    return !!deu;
+  } catch { return false; }
 }
 
 function on(sel, evt, fn) { const el = $(sel); if (el) el.addEventListener(evt, fn); }
