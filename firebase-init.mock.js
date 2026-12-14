@@ -325,10 +325,23 @@ export async function uploadBytes(ref, dados, meta) {
   const tamanho = (dados && dados.size) || 0;
   const u = auth.currentUser;
   if (!u) throw erroDeStorage("storage/unauthorized", "precisa estar logado");
+  // Espelha storage.rules, que tem uma regra POR PASTA. Sem isso o mock
+  // aceitaria o que a produção recusa (e o contrário): comprovante em PDF
+  // subia no teste e quebrava no site de verdade.
   const ehImagem = tipo.startsWith("image/"), ehAudio = tipo.startsWith("audio/");
-  if (!ehImagem && !ehAudio) throw erroDeStorage("storage/unauthorized", "tipo de arquivo não permitido");
-  if (ehImagem && tamanho > 8 * 1024 * 1024) throw erroDeStorage("storage/unauthorized", "imagem acima do limite");
-  if (tamanho > 15 * 1024 * 1024) throw erroDeStorage("storage/unauthorized", "arquivo acima do limite");
+  const ehPdf = tipo === "application/pdf";
+  const pasta = String(ref.caminho || "").split("/")[0];
+  if (pasta === "comprovantes") {
+    if (!ehImagem && !ehPdf) throw erroDeStorage("storage/unauthorized", "comprovante só aceita imagem ou PDF");
+    if (tamanho > 8 * 1024 * 1024) throw erroDeStorage("storage/unauthorized", "comprovante acima do limite");
+  } else if (pasta === "loja") {
+    if (!ehImagem) throw erroDeStorage("storage/unauthorized", "a arte só aceita imagem");
+    if (tamanho > 8 * 1024 * 1024) throw erroDeStorage("storage/unauthorized", "imagem acima do limite");
+  } else {
+    if (!ehImagem && !ehAudio) throw erroDeStorage("storage/unauthorized", "tipo de arquivo não permitido");
+    if (ehImagem && tamanho > 8 * 1024 * 1024) throw erroDeStorage("storage/unauthorized", "imagem acima do limite");
+    if (tamanho > 15 * 1024 * 1024) throw erroDeStorage("storage/unauthorized", "arquivo acima do limite");
+  }
   const dono = String(ref.caminho || "").split("/")[2];
   if (dono !== u.uid) throw erroDeStorage("storage/unauthorized", "caminho de outra pessoa");
   arquivosStorage.set(ref.caminho, { tamanho, tipo, uid: u.uid });

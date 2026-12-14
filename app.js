@@ -254,6 +254,7 @@ const session = {
   wikiFotoAberta: null,       // { verbeteId, midiaId } da foto aberta em tela cheia
   videosBusca: "",
   videosTodos: false,         // na tela de vídeos, mostrar também outros carnavais
+  anexandoPara: null,         // id do pagamento cujo comprovante está subindo
   imagemAberta: null,         // url da arte da encomenda aberta em tela cheia
   pedidoNovoItem: "",         // item escolhido na linha de acrescentar
   pedidoNovaQtd: 1,
@@ -597,6 +598,7 @@ function limparEstadoDeSessao() {
     historicoBusy: false,
     videosBusca: "",
     videosTodos: false,
+    anexandoPara: null,
     imagemAberta: null,
     pedidoNovoItem: "",
     pedidoNovaQtd: 1,
@@ -1578,9 +1580,9 @@ function rodape() {
     <div class="wrap">
       <h3>Privacidade</h3>
       <div class="rodape-blocos">
-      <p><b>O que é guardado:</b> nome, apelido, e-mail, celular e data de nascimento; e, a cada carnaval, sua posição, tamanho de camisa, se vai tocar, presença nos ensaios e os pagamentos da anuidade que você registrar; e, quando houver encomenda de pele ou adesivo, o que você pediu, se marcou que pagou e se marcou que recebeu.</p>
+      <p><b>O que é guardado:</b> nome, apelido, e-mail, celular e data de nascimento; e, a cada carnaval, sua posição, tamanho de camisa, se vai tocar, presença nos ensaios e os pagamentos da anuidade que você registrar, com o comprovante do Pix se você anexar um; e, quando houver encomenda de pele ou adesivo, o que você pediu, se marcou que pagou, o comprovante e se marcou que recebeu.</p>
       <p><b>Para que serve:</b> só para organizar a bateria — montar os naipes, encomendar camisas, controlar a anuidade e acompanhar os ensaios. Nada é usado para outra finalidade, vendido ou enviado para fora do bloco.</p>
-      <p><b>Quem enxerga o quê:</b> quem tem cadastro no site vê o nome, o apelido, a posição e a presença dos outros nos ensaios — é o que faz a lista de ensaio funcionar. Seu <b>celular e sua data de nascimento</b> só são vistos por você e pela organização. Sua <b>encomenda de pele e adesivo</b> (o que pediu, se pagou e se recebeu) e seus <b>pagamentos</b> (valor, data e o nome de quem pagou) são vistos por você e pela organização, que precisa conferir cada Pix no extrato do bloco — nenhum outro batuqueiro vê.</p>
+      <p><b>Quem enxerga o quê:</b> quem tem cadastro no site vê o nome, o apelido, a posição e a presença dos outros nos ensaios — é o que faz a lista de ensaio funcionar. Seu <b>celular e sua data de nascimento</b> só são vistos por você e pela organização. Sua <b>encomenda de pele e adesivo</b> (o que pediu, se pagou e se recebeu) e seus <b>pagamentos</b> (valor, data, o nome de quem pagou e o comprovante que você anexar) são vistos por você e pela organização, que precisa conferir cada Pix no extrato do bloco — nenhum outro batuqueiro vê.</p>
       <p><b>WikiBrega:</b> o que você escrever no verbete, comentar na conversa, fotografar ou gravar lá é visto por toda a bateria e fica assinado com o seu nome; o texto do verbete guarda as versões anteriores. Foto em que você aparece e não quer que fique: peça a remoção a quem subiu ou à organização, que tira.</p>
       <p><b>Uso do site:</b> o site anota em que dias você entrou, para a organização saber quantas pessoas da bateria estão acompanhando os avisos publicados aqui. É o dia, não o que você fez dentro do site, e só a organização vê.</p>
       <p><b>Seus direitos:</b> você pode ver e corrigir seus dados a qualquer momento em "Meus dados", e pode pedir a exclusão do seu cadastro falando com a organização do bloco. Os dados ficam guardados enquanto você fizer parte da bateria.</p>
@@ -2827,6 +2829,13 @@ function boxEncomenda(u) {
           <input type="checkbox" id="pedido-pago" ${d.pago ? "checked" : ""} ${editavel ? "" : "disabled"}>
           Já fiz o pagamento desta encomenda
         </label>
+        <div class="field" style="margin:8px 0 0;">
+          <label for="pedido-comprovante">Comprovante do Pix (opcional)</label>
+          ${gravado && gravado.comprovanteUrl
+            ? `<p class="hint" style="margin:0 0 6px;">Você já anexou um comprovante. ${linkComprovante(gravado)} — enviar outro substitui este.</p>` : ""}
+          <input type="file" id="pedido-comprovante" accept="image/*,.jpg,.jpeg,.png,.heic,.heif,.webp,application/pdf,.pdf" ${editavel ? "" : "disabled"}>
+          <p class="hint" style="margin:4px 0 0;">Print ou PDF, até ${MAX_MB_COMPROVANTE} MB. Ele sobe junto quando você salvar a encomenda.</p>
+        </div>
         ${gravado && gravado.pago && gravado.pagoEm ? `<p class="hint" style="margin:4px 0 0;">Marcado em ${esc(dataHoraBRdoCarimbo(gravado.pagoEm))}.</p>` : ""}
         <label class="check-linha">
           <input type="checkbox" id="pedido-recebido" ${d.recebido ? "checked" : ""} ${editavel ? "" : "disabled"}>
@@ -2869,7 +2878,7 @@ function resumoDoMeuPedido(p) {
         ${linhas.length ? `<tfoot><tr><td><b>Total</b></td><td class="center"></td><td class="center"><b>${currency(total)}</b></td></tr></tfoot>` : ""}
       </table>
     </div>
-    <p class="hint">Pagamento: <b>${p.pago ? "marcado como pago" : "ainda não marcado"}</b> · Entrega: <b>${p.recebido ? "recebida" : "ainda não recebida"}</b>. Se algo aqui estiver errado, fale com a organização.</p>`;
+    <p class="hint">Pagamento: <b>${p.pago ? "marcado como pago" : "ainda não marcado"}</b>${p.comprovanteUrl ? ` (${linkComprovante(p, "ver comprovante")})` : ""} · Entrega: <b>${p.recebido ? "recebida" : "ainda não recebida"}</b>. Se algo aqui estiver errado, fale com a organização.</p>`;
 }
 
 function renderPaymentBoxBody(u, editavel = true) {
@@ -2938,8 +2947,12 @@ function renderPaymentBoxBody(u, editavel = true) {
           <span>${dateBR(p.data)}</span>
           <span class="muted-sm">Pago por: ${esc(p.pix) || "—"}</span>
           <span class="pv">${currency(p.valor)}</span>
+          ${p.comprovanteUrl
+            ? linkComprovante(p)
+            : (editavel ? `<button class="btn-ghost btn-sm" data-anexar-pag="${p.id}" ${session.anexandoPara === p.id ? "disabled" : ""}>${session.anexandoPara === p.id ? "Enviando..." : "Anexar comprovante"}</button>` : "")}
           ${editavel ? `<button class="btn-ghost btn-sm" data-remove-pay="${p.id}" title="Remover este lançamento">Remover</button>` : ""}
         </div>`).join("")}
+    <input type="file" id="anexo-pagamento" accept="image/*,.jpg,.jpeg,.png,.heic,.heif,.webp,application/pdf,.pdf" style="display:none">
     </div>
     ${myPagamentos.length && editavel ? `<p class="hint">Lançou errado? Remova e registre de novo — o valor sai da sua conta na hora. Um lançamento não pode ser editado: some e entra outro no lugar, para não mudar um registro por baixo.</p>` : ""}
 
@@ -2956,6 +2969,10 @@ function renderPaymentBoxBody(u, editavel = true) {
         <div class="field"><label>Data em que você pagou</label><input type="date" id="pay-data" value="${hojeISO()}" max="${hojeISO()}"></div>
         <div class="field"><label>Valor (R$)</label><input type="number" id="pay-valor" min="1" step="0.01"></div>
         <div class="field"><label>Nome de quem fez o Pix</label><input type="text" id="pay-pix" placeholder="${esc(fullName(u))}"></div>
+      </div>
+      <div class="field"><label for="pay-comprovante">Comprovante do Pix (opcional)</label>
+        <input type="file" id="pay-comprovante" accept="image/*,.jpg,.jpeg,.png,.heic,.heif,.webp,application/pdf,.pdf">
+        <p class="hint" style="margin:4px 0 0;">Print ou PDF, até ${MAX_MB_COMPROVANTE} MB. Anexar ajuda a organização a conferir sem precisar te procurar — e dá para anexar depois, no pagamento já lançado.</p>
       </div>
       <p class="hint" style="margin:-6px 0 10px;">É o nome do titular da conta de onde saiu o Pix, como aparece no extrato. Se você mesmo pagou, é o seu nome. Se quem pagou foi outra pessoa (marido, esposa, pai, mãe, um amigo), escreva o nome dela — é assim que a organização acha o seu pagamento no extrato do bloco. Deixando em branco, entra o seu nome.</p>
       <button class="btn-primary btn-sm" id="btn-save-pay">Salvar pagamento</button>
@@ -6240,7 +6257,11 @@ function viewAdminLoja() {
         const item = lojaCache.find(x => x.id === id);
         return t + (Number(qtd) || 0) * (item ? Number(item.preco) || 0 : 0);
       }, 0);
-      return { uid, nome: nomeDeUid(uid), quer: p.quer, itens, total, pago: !!p.pago, recebido: !!p.recebido };
+      return {
+        uid, nome: nomeDeUid(uid), quer: p.quer, itens, total,
+        pago: !!p.pago, recebido: !!p.recebido,
+        comprovante: p.comprovanteUrl ? p : null,
+      };
     })
     .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR", { sensitivity: "base" }));
 
@@ -6361,15 +6382,16 @@ function viewAdminLoja() {
       </div>
       <div class="table-scroll">
         <table>
-          <thead><tr><th>Pessoa</th><th>Pediu</th><th class="center">Total</th><th class="center">Pago</th><th class="center">Entregue</th></tr></thead>
+          <thead><tr><th>Pessoa</th><th>Pediu</th><th class="center">Total</th><th class="center">Pago</th><th class="center">Comprovante</th><th class="center">Entregue</th></tr></thead>
           <tbody id="loja-pedidos-tbody">
             ${linhasPessoas.map(l => `<tr data-pedido-de="${esc(l.nome.toLowerCase())}">
               <td class="name-cell cell-wrap">${esc(l.nome)}</td>
               <td class="cell-wrap">${l.quer === "nao" ? '<span class="hint">Não vai querer</span>' : esc(l.itens.join(" · ")) || '<span class="hint">—</span>'}</td>
               <td class="center">${l.quer === "nao" ? "—" : currency(l.total)}</td>
               <td class="center">${l.quer === "nao" ? "—" : `<button class="toggle ${l.pago ? "on" : ""}" data-pedido-pago="${l.uid}" ${editavel ? "" : "disabled"}>${l.pago ? "SIM" : "não"}</button>`}</td>
+              <td class="center">${l.comprovante ? linkComprovante(l.comprovante, "ver") : '<span class="hint">—</span>'}</td>
               <td class="center">${l.quer === "nao" ? "—" : `<button class="toggle ${l.recebido ? "on" : ""}" data-pedido-recebido="${l.uid}" ${editavel ? "" : "disabled"}>${l.recebido ? "SIM" : "não"}</button>`}</td>
-            </tr>`).join("") || `<tr><td colspan="5" class="hint">Ninguém respondeu ainda.</td></tr>`}
+            </tr>`).join("") || `<tr><td colspan="6" class="hint">Ninguém respondeu ainda.</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -6742,13 +6764,14 @@ function renderAdminPagamentos(p, editavel) {
       ${pags.length === 0 ? `<p class="hint">Nenhum comprovante lançado por esta pessoa.</p>` : `
       <div class="table-scroll">
         <table>
-          <thead><tr><th>Data</th><th>Quem pagou</th><th>Valor</th><th></th></tr></thead>
+          <thead><tr><th>Data</th><th>Quem pagou</th><th>Valor</th><th>Comprovante</th><th></th></tr></thead>
           <tbody>
             ${pags.map(pag => `
               <tr>
                 <td><input type="date" class="pg-data" data-pag-id="${pag.id}" value="${esc(pag.data || "")}" ${editavel ? "" : "disabled"} style="min-width:150px;"></td>
                 <td><input type="text" class="pg-pagador" data-pag-id="${pag.id}" value="${esc(pag.pix || "")}" ${editavel ? "" : "disabled"}></td>
                 <td><input type="number" class="pg-valor" data-pag-id="${pag.id}" value="${pag.valor || 0}" min="0.01" step="0.01" ${editavel ? "" : "disabled"} style="min-width:110px;"></td>
+                <td class="center">${pag.comprovanteUrl ? linkComprovante(pag, "ver") : '<span class="hint">—</span>'}</td>
                 <td class="row-actions">
                   ${editavel ? `
                   <button class="btn-secondary btn-sm" data-salvar-pag="${pag.id}" data-dono="${p.id}">Salvar</button>
@@ -7773,9 +7796,21 @@ function wireEvents() {
     }
     const pago = d.quer === "sim" && d.pago;
     const recebido = d.quer === "sim" && d.recebido;
+    // O arquivo é lido ANTES de qualquer render: render() reescreve a tela
+    // inteira, o campo de arquivo nasce vazio e o comprovante escolhido se
+    // perderia em silêncio — a encomenda salvava sem ele.
+    const campoArq = $("#pedido-comprovante");
+    const arquivo = campoArq && campoArq.files && campoArq.files[0];
     session.pedidoSalvando = true; render();
     try {
+      // Sobe antes de gravar, como no pagamento da anuidade: upload que falha
+      // não pode deixar a encomenda salva dizendo que tem comprovante.
+      const c = arquivo ? await subirComprovante(arquivo, eid, fbUser.uid) : null;
       await setDoc(P.pedido(eid, fbUser.uid), {
+        ...(c ? {
+          comprovanteUrl: c.url, comprovanteCaminho: c.caminho, comprovanteTipo: c.tipo,
+          comprovanteEm: serverTimestamp(),
+        } : {}),
         quer: d.quer,
         itens,
         // Fotografia do valor no momento do pedido. O painel recalcula pelo
@@ -7794,7 +7829,7 @@ function wireEvents() {
       session.pedidoDraft = null;
       showToast(d.quer === "sim" ? "Encomenda registrada!" : "Resposta registrada: você não vai querer.");
     } catch (err) {
-      alert(friendlyFirestoreError(err));
+      alert(err && err.message ? err.message : friendlyFirestoreError(err));
     }
     session.pedidoSalvando = false; render();
   });
@@ -7835,17 +7870,67 @@ function wireEvents() {
     if (ev && ev.target) { ev.target.disabled = true; ev.target.textContent = "Salvando..."; }
     const eid = edicaoCtxId();
     try {
+      // O arquivo sobe ANTES de gravar: se o upload falhar, nada é lançado e a
+      // pessoa tenta de novo com o formulário ainda preenchido. Na ordem
+      // inversa, ficaria um pagamento sem o comprovante que ela anexou.
+      const campoArquivo = $("#pay-comprovante");
+      const arquivo = campoArquivo && campoArquivo.files && campoArquivo.files[0];
+      let comprovante = null;
+      if (arquivo) {
+        if (ev && ev.target) ev.target.textContent = "Enviando comprovante...";
+        comprovante = await subirComprovante(arquivo, eid, fbUser.uid);
+      }
       const batch = writeBatch(db);
       const payRef = doc(P.pagamentos(eid));
-      batch.set(payRef, { uid: fbUser.uid, data, valor, pix, createdAt: serverTimestamp() });
+      batch.set(payRef, {
+        uid: fbUser.uid, data, valor, pix, createdAt: serverTimestamp(),
+        ...(comprovante ? {
+          comprovanteUrl: comprovante.url,
+          comprovanteCaminho: comprovante.caminho,
+          comprovanteTipo: comprovante.tipo,
+          comprovanteEm: serverTimestamp(),
+        } : {}),
+      });
       // set com merge, não update: na primeira vez o documento do financeiro
       // ainda não existe, e update falharia justo no primeiro pagamento.
       batch.set(P.financeiro(eid, fbUser.uid), { totalPago: increment(valor) }, { merge: true });
       await batch.commit();
       session.addPayOpenFor = null;
-    } catch (err) { alert("Não foi possível salvar o pagamento: " + friendlyFirestoreError(err)); }
+    } catch (err) {
+      alert("Não foi possível salvar o pagamento: " + (err && err.message ? err.message : friendlyFirestoreError(err)));
+    }
     session.salvandoPagamento = false;
     render();
+  });
+
+  /* Anexar o comprovante a um pagamento já lançado. É o caso comum: a pessoa
+     paga, lança na hora e só depois lembra do print. O campo de arquivo é um
+     só, escondido, reaproveitado por qualquer linha — um por linha encheria a
+     tela de botões em branco. */
+  onAll("[data-anexar-pag]", "click", el => {
+    const campo = $("#anexo-pagamento");
+    if (!campo) return;
+    campo.value = "";
+    campo.dataset.pagId = el.dataset.anexarPag;
+    campo.click();
+  });
+  on("#anexo-pagamento", "change", async e => {
+    const arquivo = e.target.files && e.target.files[0];
+    const id = e.target.dataset.pagId;
+    const eid = edicaoCtxId();
+    if (!arquivo || !id || !eid || !fbUser) return;
+    session.anexandoPara = id; render();
+    try {
+      const c = await subirComprovante(arquivo, eid, fbUser.uid);
+      await updateDoc(doc(P.pagamentos(eid), id), {
+        comprovanteUrl: c.url, comprovanteCaminho: c.caminho, comprovanteTipo: c.tipo,
+        comprovanteEm: serverTimestamp(),
+      });
+      showToast("Comprovante anexado!");
+    } catch (err) {
+      alert("Não foi possível anexar o comprovante: " + (err && err.message ? err.message : friendlyFirestoreError(err)));
+    }
+    session.anexandoPara = null; render();
   });
 
   /* ---------- ADMIN: comprovantes de outra pessoa ---------- */
@@ -9037,6 +9122,65 @@ function wireEvents() {
       } catch (err) { alert(friendlyFirestoreError(err)); }
     });
   });
+}
+
+/* Sobe um comprovante de Pix (imagem ou PDF) e devolve onde ele ficou. Imagem
+   é reduzida no próprio aparelho antes de subir, como as fotos da WikiBrega:
+   print de celular tem 3 a 6 MB e, reduzido, fica em algumas centenas de KB
+   sem perder a leitura do valor e da data. PDF sobe como está — reduzir PDF no
+   navegador não existe, e comprovante de banco em PDF costuma ser pequeno.
+   O uid entra no CAMINHO porque a regra do Storage não consulta o banco: é por
+   ele que ela sabe de quem é o arquivo. */
+const MAX_MB_COMPROVANTE = 8;
+/* Tipo do arquivo, pelo que o navegador informa e, quando ele não informa
+   nada, pela extensão do nome. Isso não é zelo excessivo: arquivo vindo de
+   gerenciador de arquivos do Android, de .heic do iPhone no Windows, ou do
+   WhatsApp às vezes chega com file.type VAZIO — e a checagem olhando só o type
+   recusava uma figura legítima dizendo que não era figura. */
+const TIPO_POR_EXTENSAO = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif",
+  webp: "image/webp", bmp: "image/bmp", heic: "image/heic", heif: "image/heif",
+  tif: "image/tiff", tiff: "image/tiff", pdf: "application/pdf",
+};
+function tipoDoArquivo(file) {
+  const informado = (file.type || "").toLowerCase();
+  if (informado) return informado;
+  const ext = (file.name || "").toLowerCase().split(".").pop();
+  return TIPO_POR_EXTENSAO[ext] || "";
+}
+
+async function subirComprovante(file, eid, uid) {
+  const tipo = tipoDoArquivo(file);
+  const ehImagem = tipo.startsWith("image/");
+  const ehPdf = tipo === "application/pdf";
+  if (!ehImagem && !ehPdf) {
+    // A mensagem diz o nome e o que o navegador achou que era: sem isso, quem
+    // reclama no grupo não tem como dizer o que aconteceu, e eu também não.
+    throw new Error(
+      `"${file.name || "arquivo"}" não parece ser uma imagem nem um PDF`
+      + `${file.type ? ` (o navegador informou "${file.type}")` : " (o navegador não informou o tipo)"}.`
+      + `\n\nVale print, foto do comprovante (JPG, PNG, HEIC) ou PDF. Se o arquivo for uma figura mesmo, abra e salve como JPG ou PNG e tente de novo.`);
+  }
+  // reduzirImagem devolve o arquivo original quando não consegue abrir (HEIC em
+  // navegador que não lê HEIC, por exemplo), então o envio continua valendo.
+  const pronto = ehImagem ? await reduzirImagem(file) : file;
+  if (pronto.size > MAX_MB_COMPROVANTE * 1024 * 1024) {
+    throw new Error(`O arquivo tem ${(pronto.size / 1024 / 1024).toFixed(1)} MB e o limite é ${MAX_MB_COMPROVANTE} MB.`);
+  }
+  const nomeLimpo = (file.name || "comprovante").replace(/[^a-zA-Z0-9.\-_]/g, "_").slice(-60);
+  const caminho = `comprovantes/${eid}/${uid}/${Date.now()}-${nomeLimpo}`;
+  const alvo = storageRef(storage, caminho);
+  // contentType explícito: subir sem ele faria o arquivo chegar como
+  // application/octet-stream e a REGRA do Storage recusaria — a mesma figura
+  // que a tela acabou de aceitar.
+  await uploadBytes(alvo, pronto, { contentType: pronto.type || tipo });
+  return { url: await getDownloadURL(alvo), caminho, tipo: ehPdf ? "pdf" : "imagem" };
+}
+/* Link para ver um comprovante já enviado. Abre em outra aba: dentro da página
+   não dá para ampliar um print, e PDF nem renderiza. */
+function linkComprovante(reg, rotulo = "Ver comprovante") {
+  if (!reg || !reg.comprovanteUrl) return "";
+  return `<a class="link-comprovante" href="${esc(reg.comprovanteUrl)}" target="_blank" rel="noopener noreferrer" title="Abrir o comprovante em outra aba">${esc(rotulo)}${reg.comprovanteTipo === "pdf" ? " (PDF)" : ""}</a>`;
 }
 
 /* Copiar texto para a área de transferência. Dois caminhos porque um só não

@@ -408,7 +408,8 @@ service cloud.firestore {
         function camposDoDono() {
           return request.resource.data.keys().hasOnly([
             'quer', 'itens', 'total', 'pago', 'pagoEm',
-            'recebido', 'recebidoEm', 'recebidoPor', 'atualizadoEm'
+            'recebido', 'recebidoEm', 'recebidoPor', 'atualizadoEm',
+            'comprovanteUrl', 'comprovanteCaminho', 'comprovanteTipo', 'comprovanteEm'
           ]);
         }
 
@@ -445,11 +446,26 @@ service cloud.firestore {
         // A ORGANIZAÇÃO pode corrigir e remover, porque é quem confere contra o
         // extrato do bloco e responde pela conta. A correção não pode trocar o
         // dono do lançamento nem zerar o valor.
-        allow update: if isAdmin()
-          && edicaoNaoEncerrada(eid)
-          && request.resource.data.uid == resource.data.uid
-          && request.resource.data.valor is number
-          && request.resource.data.valor > 0;
+        // O dono tem UMA exceção ao "não edita": anexar o comprovante do Pix a
+        // um lançamento que já existe. É o caso comum — paga, lança na hora e
+        // só depois lembra do print. Nada mais pode mudar junto: data, valor,
+        // pagador e dono ficam como estavam, e só os campos do comprovante
+        // podem entrar.
+        allow update: if (isAdmin()
+            && edicaoNaoEncerrada(eid)
+            && request.resource.data.uid == resource.data.uid
+            && request.resource.data.valor is number
+            && request.resource.data.valor > 0)
+          || (isSignedIn()
+            && resource.data.uid == request.auth.uid
+            && edicaoAberta(eid)
+            && request.resource.data.uid == resource.data.uid
+            && request.resource.data.valor == resource.data.valor
+            && request.resource.data.data == resource.data.data
+            && request.resource.data.pix == resource.data.pix
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                 'comprovanteUrl', 'comprovanteCaminho', 'comprovanteTipo', 'comprovanteEm'
+               ]));
         allow delete: if (isAdmin() && edicaoNaoEncerrada(eid))
           || (isSignedIn()
               && resource.data.uid == request.auth.uid

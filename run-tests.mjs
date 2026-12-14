@@ -1375,6 +1375,150 @@ async function main() {
   });
   await page.waitForTimeout(400);
 
+  console.log('\n== 16a2b. Comprovante do Pix anexado ao pagamento ==');
+  // A organização confere cada Pix no extrato do bloco. Com o print anexado
+  // ela resolve sozinha, sem procurar a pessoa no grupo — e, com 2 ou 3
+  // parcelas, cada parcela leva o seu.
+  const arquivoFalso = (nome, tipo, bytes = 500) => ({ nome, tipo, bytes });
+  const escolherArquivo = async (seletor, { nome, tipo, bytes }) => {
+    await page.evaluate(([sel, n, t, b]) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array(b)], n, { type: t }));
+      document.querySelector(sel).files = dt.files;
+    }, [seletor, nome, tipo, bytes]);
+  };
+  // O formulário fecha sozinho a cada pagamento salvo; clicar no botão sem
+  // olhar o estado às vezes FECHAVA em vez de abrir.
+  const abrirFormPagamento = async () => {
+    for (let i = 0; i < 3; i++) {
+      if (await page.evaluate(() => !!document.querySelector('#add-pay-form.open'))) return;
+      await page.click('#btn-toggle-addpay');
+      await page.waitForTimeout(400);
+    }
+  };
+  const pagamentosDaAna = () => page.evaluate(() => {
+    const uid = window.__mock.uidPorEmail('ana@example.com');
+    return Object.entries(window.__mock.dumpStore()['edicoes/2027-1/pagamentos'] || {})
+      .filter(([, p]) => p.uid === uid)
+      .map(([id, p]) => ({ id, ...p }));
+  });
+
+  await abrirFormPagamento();
+  ok('O formulário de pagamento aceita anexar o comprovante', !!(await page.$('#pay-comprovante')));
+  await page.fill('#pay-data', hoje.toISOString().slice(0, 10));
+  await page.fill('#pay-valor', '10');
+  await page.fill('#pay-pix', 'com comprovante');
+  await escolherArquivo('#pay-comprovante', arquivoFalso('pix1.jpg', 'image/jpeg'));
+  await page.click('#btn-save-pay');
+  await page.waitForTimeout(1500);
+  const comArquivo = (await pagamentosDaAna()).find(p => p.pix === 'com comprovante');
+  ok('O pagamento guarda o endereço do comprovante', !!comArquivo && !!comArquivo.comprovanteUrl);
+  ok('Sabendo que é imagem, e onde o arquivo ficou',
+     !!comArquivo && comArquivo.comprovanteTipo === 'imagem' && /^comprovantes\/2027-1\//.test(comArquivo.comprovanteCaminho || ''));
+  ok('O arquivo foi mesmo para o armazenamento, na pasta de quem enviou', await page.evaluate(caminho =>
+     window.__mock.arquivosDoStorage().some(a => a.caminho === caminho), comArquivo.comprovanteCaminho));
+  ok('E a lista de pagamentos passa a mostrar o link do comprovante',
+     (await appHtml(page)).includes('Ver comprovante'));
+
+  // PDF do banco também serve
+  await abrirFormPagamento();
+  await page.fill('#pay-data', hoje.toISOString().slice(0, 10));
+  await page.fill('#pay-valor', '11');
+  await page.fill('#pay-pix', 'comprovante em pdf');
+  await escolherArquivo('#pay-comprovante', arquivoFalso('pix.pdf', 'application/pdf'));
+  await page.click('#btn-save-pay');
+  await page.waitForTimeout(1500);
+  const comPdf = (await pagamentosDaAna()).find(p => p.pix === 'comprovante em pdf');
+  ok('Comprovante em PDF é aceito', !!comPdf && comPdf.comprovanteTipo === 'pdf' && !!comPdf.comprovanteUrl);
+
+  // arquivo que não é comprovante não sobe, e o pagamento não é lançado pela metade
+  await abrirFormPagamento();
+  await page.fill('#pay-data', hoje.toISOString().slice(0, 10));
+  await page.fill('#pay-valor', '12');
+  await page.fill('#pay-pix', 'arquivo errado');
+  await escolherArquivo('#pay-comprovante', arquivoFalso('planilha.txt', 'text/plain'));
+  await page.click('#btn-save-pay');
+  await page.waitForTimeout(1200);
+  ok('Arquivo que não é imagem nem PDF é recusado',
+     !(await pagamentosDaAna()).some(p => p.pix === 'arquivo errado'));
+  // E recusado também pela regra do armazenamento, não só pela tela: checagem
+  // que só existe no navegador não protege nada.
+  ok('O armazenamento também recusa, por fora da tela', await page.evaluate(async () => {
+    const fb = await import('./firebase-init.mock.js');
+    const uid = window.__mock.uidPorEmail('ana@example.com');
+    try {
+      await fb.uploadBytes(
+        fb.storageRef(fb.storage, `comprovantes/2027-1/${uid}/burla.txt`),
+        new Blob(['x'], { type: 'text/plain' }), { contentType: 'text/plain' });
+      return false;
+    } catch { return true; }
+  }));
+  ok('E recusa comprovante na pasta de outra pessoa', await page.evaluate(async () => {
+    const fb = await import('./firebase-init.mock.js');
+    try {
+      await fb.uploadBytes(
+        fb.storageRef(fb.storage, 'comprovantes/2027-1/uid-de-outra-pessoa/x.jpg'),
+        new Blob(['x'], { type: 'image/jpeg' }), { contentType: 'image/jpeg' });
+      return false;
+    } catch { return true; }
+  }));
+
+  // Figura que chega SEM o tipo informado pelo navegador (acontece com arquivo
+  // vindo do gerenciador do Android, .heic do iPhone no Windows, e com o que o
+  // WhatsApp salva): era recusada dizendo que não era figura.
+  await abrirFormPagamento();
+  await page.fill('#pay-data', hoje.toISOString().slice(0, 10));
+  await page.fill('#pay-valor', '13');
+  await page.fill('#pay-pix', 'figura sem tipo');
+  await escolherArquivo('#pay-comprovante', arquivoFalso('comprovante.jpg', ''));
+  await page.click('#btn-save-pay');
+  await page.waitForTimeout(1500);
+  const semTipo = (await pagamentosDaAna()).find(p => p.pix === 'figura sem tipo');
+  ok('Figura sem tipo informado pelo navegador é aceita pela extensão',
+     !!semTipo && !!semTipo.comprovanteUrl && semTipo.comprovanteTipo === 'imagem');
+  ok('E sobe com o tipo correto, que é o que a regra do armazenamento exige',
+     await page.evaluate(caminho => {
+       const a = window.__mock.arquivosDoStorage().find(x => x.caminho === caminho);
+       return !!a && a.tipo === 'image/jpeg';
+     }, (semTipo || {}).comprovanteCaminho));
+
+  // anexar depois, num pagamento que já existe
+  const semComprovante = (await pagamentosDaAna()).find(p => !p.comprovanteUrl);
+  ok('Pagamento lançado sem comprovante tem botão para anexar depois', await page.evaluate(id =>
+     !!document.querySelector(`[data-anexar-pag="${id}"]`), semComprovante.id));
+  await escolherArquivo('#anexo-pagamento', arquivoFalso('depois.jpg', 'image/jpeg'));
+  await page.evaluate(id => {
+    const campo = document.querySelector('#anexo-pagamento');
+    campo.dataset.pagId = id;
+    campo.dispatchEvent(new Event('change', { bubbles: true }));
+  }, semComprovante.id);
+  await page.waitForTimeout(1500);
+  const anexadoDepois = (await pagamentosDaAna()).find(p => p.id === semComprovante.id);
+  ok('Dá para anexar o comprovante a um pagamento já lançado', !!anexadoDepois.comprovanteUrl);
+  ok('Sem mudar valor, data nem quem pagou',
+     anexadoDepois.valor === semComprovante.valor
+     && anexadoDepois.data === semComprovante.data
+     && anexadoDepois.pix === semComprovante.pix);
+
+  // limpa os lançamentos de teste, para as contas do resto da suíte valerem
+  await page.evaluate(async () => {
+    const fb = await import('./firebase-init.mock.js');
+    const uid = window.__mock.uidPorEmail('ana@example.com');
+    const pags = window.__mock.dumpStore()['edicoes/2027-1/pagamentos'];
+    for (const [id, p] of Object.entries(pags)) {
+      if (p.uid === uid && ['com comprovante', 'comprovante em pdf', 'figura sem tipo'].includes(p.pix)) {
+        await fb.deleteDoc(fb.doc(fb.db, 'edicoes', '2027-1', 'pagamentos', id));
+      }
+    }
+    await fb.setDoc(fb.doc(fb.db, 'edicoes', '2027-1', 'financeiro', uid), { totalPago: 115 }, { merge: true });
+  });
+  await page.waitForTimeout(600);
+  // deixa o formulário fechado, que é como o resto da suíte espera encontrá-lo
+  if (await page.evaluate(() => !!document.querySelector('#add-pay-form.open'))) {
+    await page.click('#btn-toggle-addpay');
+    await page.waitForTimeout(400);
+  }
+
   console.log('\n== 16a3. Lançamento errado pode ser removido pela própria pessoa ==');
   // Caso real: a pessoa digitou o valor e a data errados e ficou presa ao erro —
   // comprovante não é editável, e a organização nem consegue ler o comprovante
@@ -4228,6 +4372,13 @@ async function main() {
 
   await page.check('#pedido-pago');
   await page.waitForTimeout(200);
+  // comprovante do Pix da encomenda, igual ao da anuidade
+  ok('A caixa da encomenda aceita anexar o comprovante', !!(await page.$('#pedido-comprovante')));
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(400)], 'pix-pele.jpg', { type: 'image/jpeg' }));
+    document.querySelector('#pedido-comprovante').files = dt.files;
+  });
   await page.click('#btn-salvar-pedido');
   await page.waitForTimeout(1300);
   const pedidoDaAna = await page.evaluate(email => {
@@ -4239,6 +4390,11 @@ async function main() {
   ok('Com o total do pedido', !!pedidoDaAna && pedidoDaAna.total === 126);
   ok('E o pagamento declarado, com a hora', !!pedidoDaAna && pedidoDaAna.pago === true && !!pedidoDaAna.pagoEm);
   ok('A entrega começa como não recebida', !!pedidoDaAna && !pedidoDaAna.recebido);
+  ok('E o comprovante do Pix fica anexado ao pedido',
+     !!pedidoDaAna && !!pedidoDaAna.comprovanteUrl && pedidoDaAna.comprovanteTipo === 'imagem');
+  ok('Guardado na pasta de comprovantes de quem enviou', await page.evaluate(caminho =>
+     window.__mock.arquivosDoStorage().some(a => a.caminho === caminho),
+     (pedidoDaAna || {}).comprovanteCaminho));
 
   await logout(page);
 
@@ -4292,6 +4448,10 @@ async function main() {
   ok('E quem respondeu que não quer aparece como tal',
      linhasPedido.some(l => l.includes('Carla') && l.includes('Não vai querer')));
 
+  ok('O painel mostra o link do comprovante na linha da pessoa', await page.evaluate(() => {
+    const tr = [...document.querySelectorAll('#loja-pedidos-tbody tr')].find(x => x.textContent.includes('Ana'));
+    return !!tr && !!tr.querySelector('.link-comprovante');
+  }));
   const uidAna = await page.evaluate(email => window.__mock.uidPorEmail(email), 'ana@example.com');
   await page.click(`[data-pedido-recebido="${uidAna}"]`);
   await page.waitForTimeout(1000);

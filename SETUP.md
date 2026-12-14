@@ -505,6 +505,17 @@ Do lado do batuqueiro, a caixa fica na área dele, abaixo do pagamento da anuida
 
 O pedido fica em `/edicoes/{id}/pedidos/{uid}`, lido só pelo dono e pela organização (mesmo desenho do financeiro, porque envolve dinheiro). O catálogo fica em `/edicoes/{id}/loja`, lido por qualquer pessoa com cadastro — é lista de preço. Os dois são por carnaval: o ano que vem começa com catálogo em branco, sem herdar preço velho.
 
+**Como funciona o comprovante do Pix?** Em dois lugares, do mesmo jeito:
+
+- **Anuidade** — no formulário de registrar pagamento há o campo **Comprovante do Pix (opcional)**, que aceita print (imagem) ou PDF, até 8 MB. Como cada parcela é um pagamento registrado à parte, quem paga em 2x ou 3x anexa **um comprovante por parcela**. Quem lançou o pagamento sem o comprovante vê o botão **Anexar comprovante** na linha daquele lançamento e pode anexar depois, sem apagar e lançar de novo.
+- **Encomenda de peles e adesivos** — o campo fica junto do "Já fiz o pagamento" e sobe quando a pessoa salva a encomenda. Enviar outro substitui o anterior.
+
+A organização vê o link **Ver comprovante** na lista de pagamentos de cada pessoa (Cadastros → Ver pagamentos) e na coluna Comprovante do painel da encomenda. A imagem é reduzida no próprio celular antes de subir, como as fotos da WikiBrega, então um print de 5 MB vira algumas centenas de KB; PDF sobe como está.
+
+> **Figura recusada mesmo sendo figura.** Alguns caminhos entregam o arquivo sem dizer ao navegador que tipo ele é (gerenciador de arquivos do Android, `.heic` do iPhone aberto no Windows, arquivo salvo pelo WhatsApp). Nesse caso o site olha a extensão do nome: `.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`, `.bmp`, `.heic`, `.heif`, `.tif`, `.tiff` e `.pdf` passam. Não dando nem por aí, a mensagem de erro diz o nome do arquivo e o que o navegador achou que era — é esse texto que você deve pedir a quem reclamar.
+
+> **Quem consegue abrir o arquivo.** O endereço do arquivo tem um código aleatório e só aparece dentro do registro do pagamento, que apenas o dono e a organização leem. A regra do Storage, porém, não consegue consultar o banco para saber quem é admin — então, tecnicamente, qualquer pessoa com cadastro que tivesse o endereço completo conseguiria abrir. Isso vale para as fotos da WikiBrega pelo mesmo motivo. Um comprovante já anexado não pode ser trocado por outro arquivo, nem pelo dono.
+
 > **O botão Copiar a chave Pix.** Ele tenta copiar de dois jeitos: pela API moderna do navegador e, se ela estiver bloqueada (acontece no navegador embutido do WhatsApp e em celular antigo), por um campo escondido. Não dando nenhum dos dois, aparece a chave numa caixa para copiar à mão. A chave na tela também seleciona inteira com um toque longo. Se alguém disser que teve de digitar a chave, peça o nome do navegador: é o dado que falta para saber se sobrou algum caso.
 
 > **Nomes de tipo da primeira versão.** A encomenda nasceu com "Pele", "Adesivo" e "Outro". Item cadastrado com esses nomes continua funcionando e **aparece com o nome de hoje** em todas as telas — nada se perde. Enquanto houver algum gravado com o nome antigo, o painel mostra um aviso com o botão **Atualizar os tipos**, que acerta o que está no banco de uma vez. Ele mexe só no tipo: instrumento, tamanho, preço e os pedidos já feitos ficam como estão. Para mudar essa lista de tipos no futuro, é a constante `GRUPOS_LOJA` no `app.js`, e o de-para dos nomes antigos é o `GRUPOS_LOJA_ANTIGOS` logo abaixo.

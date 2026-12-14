@@ -55,6 +55,28 @@ service firebase.storage {
       allow delete: if logado() && request.auth.uid == uid;
     }
 
+    // Comprovantes de Pix (anuidade e encomenda). Mesma limitação das outras
+    // regras: ela não consulta o Firestore, então não sabe quem é admin — e a
+    // organização PRECISA abrir o comprovante para conferir contra o extrato.
+    // Por isso a leitura é de quem tem cadastro, e a proteção real é que o
+    // endereço do arquivo tem um código aleatório e só aparece dentro do
+    // documento do pagamento, que só o dono e a organização leem. Está dito no
+    // aviso de privacidade do rodapé.
+    match /comprovantes/{edicao}/{uid}/{arquivo} {
+      function logado() { return request.auth != null; }
+
+      allow read: if logado();
+      allow create: if logado()
+        && request.auth.uid == uid
+        && request.resource.size <= 8 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*')
+            || request.resource.contentType == 'application/pdf');
+      // Comprovante não se altera: trocar o arquivo por baixo de um pagamento
+      // já conferido é exatamente o que não pode acontecer.
+      allow update: if false;
+      allow delete: if logado() && request.auth.uid == uid;
+    }
+
     // Qualquer outro caminho fica fechado. Sem esta linha, um bucket novo
     // responde pela regra padrão do projeto, que não é necessariamente esta.
     match /{tudo=**} {
