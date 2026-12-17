@@ -453,15 +453,21 @@ async function main() {
   console.log('\n== 10. Preços e prazos da edição ==');
   await page.click('#btn-goto-precos');
   await page.waitForTimeout(200);
+  // Datas relativas a hoje, não fixas: com prazos escritos à mão, o teste
+  // passava no dia em que foi escrito e começava a falhar sozinho semanas
+  // depois — a última parcela vencia e o status virava "Atrasado" sem ninguém
+  // ter mexido no site. O que importa é a POSIÇÃO do prazo (vencido ou por
+  // vencer), não a data.
+  const emDias = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
   await page.fill('#admin-preco-avista', '210');
-  await page.fill('#admin-prazo-avista-0', '2026-12-01');
+  await page.fill('#admin-prazo-avista-0', emDias(20));
   await page.fill('#admin-preco-duasVezes', '230');
-  await page.fill('#admin-prazo-duasVezes-0', '2026-11-01');
-  await page.fill('#admin-prazo-duasVezes-1', '2026-12-15');
+  await page.fill('#admin-prazo-duasVezes-0', emDias(-30));
+  await page.fill('#admin-prazo-duasVezes-1', emDias(20));
   await page.fill('#admin-preco-tresVezes', '250');
-  await page.fill('#admin-prazo-tresVezes-0', '2026-10-01');
-  await page.fill('#admin-prazo-tresVezes-1', '2026-11-15');
-  await page.fill('#admin-prazo-tresVezes-2', '2026-12-30');
+  await page.fill('#admin-prazo-tresVezes-0', emDias(-60));
+  await page.fill('#admin-prazo-tresVezes-1', emDias(-30));
+  await page.fill('#admin-prazo-tresVezes-2', emDias(30));
   await page.click('#btn-save-precos');
   await page.waitForTimeout(300);
   html = await appHtml(page);
@@ -1815,12 +1821,13 @@ async function main() {
   await page.evaluate(async () => {
     const fb = await import('./firebase-init.mock.js');
     const uid = window.__mock.uidPorEmail('ana@example.com');
+    const dias = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
     await fb.setDoc(fb.doc(fb.db, 'edicoes', '2027-1', 'financeiro', uid), { formaPagamento: 'tresVezes', totalPago: 83.33 * 2 }, { merge: true });
     // prazos das duas primeiras parcelas já vencidos, a terceira no futuro
     await fb.setDoc(fb.doc(fb.db, 'edicoes', '2027-1', 'config', 'precos'), {
-      avista: { valor: 210, prazos: ['2026-12-01'] },
-      duasVezes: { valor: 230, prazos: ['2026-10-01', '2026-11-01'] },
-      tresVezes: { valor: 250, prazos: ['2020-01-01', '2020-02-01', '2099-12-30'] },
+      avista: { valor: 210, prazos: [dias(20)] },
+      duasVezes: { valor: 230, prazos: [dias(-60), dias(-30)] },
+      tresVezes: { valor: 250, prazos: [dias(-60), dias(-30), dias(30)] },
     }, { merge: true });
   });
   await page.waitForTimeout(900);
@@ -1833,6 +1840,42 @@ async function main() {
   ok('Pagando as duas parcelas exibidas, a pessoa não fica Atrasada por um centavo',
      !linhaDuasParcelas.includes('Atrasado'));
   ok('E o status é o de quem está em dia', linhaDuasParcelas.includes('No prazo'));
+
+  // ---- planilha do relatório ----
+  // O relatório é a tela que a organização leva para a reunião. Em Excel, ela
+  // vira três perguntas separadas: o que caiu na conta, como está cada pessoa,
+  // como está o carnaval.
+  ok('O relatório tem botão de baixar Excel', !!(await page.$('#btn-exportar-relatorio')));
+  const [baixaRel] = await Promise.all([
+    page.waitForEvent('download'),
+    page.click('#btn-exportar-relatorio'),
+  ]);
+  const arquivoRel = '/tmp/relatorio-teste.xlsx';
+  await baixaRel.saveAs(arquivoRel);
+  ok('A planilha do relatório sai válida', zipValido(arquivoRel));
+  const abasRel = parteDoXlsx(arquivoRel, 'xl/workbook.xml');
+  ok('Com as três abas: lançamentos, por pessoa e resumo',
+     abasRel.includes('Pagamentos') && abasRel.includes('Por pessoa') && abasRel.includes('Resumo'));
+  const relFolha1 = parteDoXlsx(arquivoRel, 'xl/worksheets/sheet1.xml');
+  ok('A aba de lançamentos traz quem fez o Pix, que é o nome do extrato',
+     relFolha1.includes('Quem fez o Pix'));
+  ok('E os lançamentos de verdade, com valor numérico',
+     relFolha1.includes('Ana Silva') && /<v>150<\/v>|<v>115<\/v>/.test(relFolha1));
+  const relFolha2 = parteDoXlsx(arquivoRel, 'xl/worksheets/sheet2.xml');
+  ok('A aba por pessoa separa devido, pago e saldo',
+     relFolha2.includes('Devido (R$)') && relFolha2.includes('Pago (R$)') && relFolha2.includes('Saldo (R$)'));
+  ok('E diz quem é isento e quem vai tocar',
+     relFolha2.includes('Isenta') && relFolha2.includes('Vai tocar'));
+  const relFolha3 = parteDoXlsx(arquivoRel, 'xl/worksheets/sheet3.xml');
+  ok('O resumo é fórmula sobre as outras abas, não número digitado',
+     relFolha3.includes('SUM(') && relFolha3.includes("'Por pessoa'!"));
+  ok('Somando por status e por forma de pagamento',
+     relFolha3.includes('COUNTIF(') && relFolha3.includes('SUMIF('));
+  ok('E confere o arrecadado contra a soma dos lançamentos',
+     relFolha3.includes("'Pagamentos'!"));
+  ok('A planilha recalcula sozinha ao abrir',
+     abasRel.includes('fullCalcOnLoad="1"'));
+
   await page.click('#btn-back-admin5');
   await page.waitForTimeout(300);
 

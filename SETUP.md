@@ -522,6 +522,14 @@ A organização vê o link **Ver comprovante** na lista de pagamentos de cada pe
 
 > **Isso entrou no aviso de privacidade do rodapé.** O que a pessoa pediu, se pagou e se recebeu é visto por ela e pela organização, como os pagamentos da anuidade.
 
+**O relatório de pagamentos sai em Excel?** Sai: **Painel admin → Relatório geral de pagamentos → Baixar Excel (.xlsx)**. São três abas, cada uma respondendo a uma pergunta diferente:
+
+- **Pagamentos** — lançamento a lançamento, em ordem de data: data, pessoa, quem fez o Pix (o nome a procurar no extrato do bloco), valor e se tem comprovante anexado. É a aba para conferir contra o extrato.
+- **Por pessoa** — a situação de cada inscrito: posição, se vai tocar, se é isento, forma de pagamento, devido, pago, saldo e status.
+- **Resumo** — tudo em fórmula sobre as duas abas anteriores: inscritos, isentos, arrecadado, a receber, totais por status e por forma de pagamento. Tem também a linha "Soma dos lançamentos", que existe para conferência: se ela não bater com o arrecadado, há pagamento lançado fora dos comprovantes (ou importado do site antigo sem eles).
+
+Nenhum número do resumo é digitado — corrigiu um valor na aba de dados, o resumo acompanha ao reabrir. O filtro da tela não muda a planilha: ela sai sempre completa.
+
 **Como vejo quantas pessoas usam o site?** Painel admin → **Acesso ao site**. A tela mostra, mês a mês: quantas pessoas entraram, quantos dias de uso somados, que porcentagem da bateria inscrita isso representa, a lista de quem entrou (com o último acesso) e — a parte que decide alguma coisa — **quem está inscrito neste carnaval e não entrou no mês**. Essas são as pessoas que precisam ser avisadas no ensaio ou no grupo, porque o aviso publicado no site não chegou nelas.
 
 Três coisas a saber antes de confiar no número:

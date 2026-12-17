@@ -4036,6 +4036,7 @@ function xlsxFolha({ larguras = [], congelarEm = 0, autofiltro = "", merges = []
 /* Paleta igual à do site, para a planilha parecer parte do mesmo material. */
 const XLSX_ESTILOS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;R$&quot;\ #,##0.00"/></numFmts>
 <fonts count="9">
 <font><sz val="11"/><name val="Calibri"/></font>
 <font><b/><sz val="16"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
@@ -4064,7 +4065,7 @@ const XLSX_ESTILOS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <border><left style="thin"><color rgb="FFE1E0D9"/></left><right style="thin"><color rgb="FFE1E0D9"/></right><top style="medium"><color rgb="FF514F49"/></top><bottom style="thin"><color rgb="FFE1E0D9"/></bottom><diagonal/></border>
 </borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="19">
+<cellXfs count="21">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" indent="1"/></xf>
 <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center" indent="1"/></xf>
@@ -4084,6 +4085,8 @@ const XLSX_ESTILOS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <xf numFmtId="0" fontId="7" fillId="8" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
 <xf numFmtId="0" fontId="7" fillId="8" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
 <xf numFmtId="9" fontId="7" fillId="8" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+<xf numFmtId="164" fontId="7" fillId="8" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
@@ -4093,6 +4096,9 @@ const E = {
   titulo: 1, subtitulo: 2, cabecalho: 3, texto: 4, textoZebra: 5, centro: 6, centroZebra: 7,
   nova: 8, jaTocou: 9, rascunho: 10, publicada: 11, secao: 12, textoQuebra: 13,
   numero: 14, percentual: 15, totalRotulo: 16, totalNumero: 17, totalPercentual: 18,
+  // Dinheiro com "R$" e duas casas: no relatório de pagamentos, número cru
+  // obriga quem abre a planilha a adivinhar se 166.66 é real ou centavo.
+  dinheiro: 19, dinheiroTotal: 20,
 };
 
 /* Monta o .xlsx a partir de uma lista de abas já descritas. */
@@ -4383,6 +4389,154 @@ function exportarRepertorioXLSX() {
    consegue conferir, e mudar de ideia sobre quem conta é mexer na fórmula, não
    pedir outro arquivo.
    ============================================================ */
+/* Planilha do relatório de pagamentos: três abas que respondem três perguntas
+   diferentes — "quem pagou o quê" (lançamento a lançamento, para bater com o
+   extrato do banco), "como está cada pessoa" e "como está o carnaval". O resumo
+   é só fórmula sobre as outras duas: número digitado numa aba de resumo não
+   acompanha a correção feita na aba de dados, e a planilha passa a mentir
+   silenciosamente depois da primeira edição. */
+async function exportarRelatorioXLSX() {
+  const ed = edicaoCtx();
+  const eid = edicaoCtxId();
+  if (!eid) return;
+  const inscritos = batuqueirosDaEdicao();
+  if (!inscritos.length) { alert("Este carnaval ainda não tem ninguém inscrito."); return; }
+
+  // Os lançamentos não ficam em memória (são de todo mundo, e a tela só carrega
+  // os de uma pessoa quando o admin pede). Uma leitura só, aqui.
+  let lancamentos = [];
+  try {
+    const snap = await getDocs(P.pagamentos(eid));
+    lancamentos = snap.docs
+      .map(d => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => String(a.data || "").localeCompare(String(b.data || "")));
+  } catch (err) {
+    alert("Não foi possível ler os pagamentos: " + friendlyFirestoreError(err));
+    return;
+  }
+
+  // ---- aba 1: lançamento a lançamento ----
+  const COLS_L = ["Data", "Pessoa", "Quem fez o Pix", "Valor (R$)", "Comprovante"];
+  const PRIM_L = 5;
+  const ULT_L = PRIM_L + Math.max(lancamentos.length, 1) - 1;
+  const abaLancamentos = [
+    Object.assign([{ t: `Pagamentos lançados — ${edicaoLabel(ed)}`, s: E.titulo }], { altura: 34 }),
+    Object.assign([{ t: `${lancamentos.length} lançamento${lancamentos.length === 1 ? "" : "s"} · em ordem de data · gerado em ${dateBR(hojeISO())} · "Quem fez o Pix" é o nome a procurar no extrato do bloco`, s: E.subtitulo }], { altura: 20 }),
+    [],
+    Object.assign(COLS_L.map(c => ({ t: c, s: E.cabecalho })), { altura: 26 }),
+  ];
+  lancamentos.forEach((l, i) => {
+    const zebra = i % 2 === 1;
+    abaLancamentos.push([
+      { t: dateBR(l.data), s: zebra ? E.centroZebra : E.centro },
+      { t: nomeDeUid(l.uid), s: zebra ? E.textoZebra : E.texto },
+      { t: l.pix || "", s: zebra ? E.textoZebra : E.texto },
+      { n: numero(l.valor), s: E.dinheiro },
+      { t: l.comprovanteUrl ? (l.comprovanteTipo === "pdf" ? "PDF" : "Imagem") : "—", s: zebra ? E.centroZebra : E.centro },
+    ]);
+  });
+  if (!lancamentos.length) {
+    abaLancamentos.push([{ t: "Nenhum pagamento lançado neste carnaval.", s: E.texto }]);
+  } else {
+    abaLancamentos.push([
+      { t: "Total", s: E.totalRotulo }, { t: "", s: E.totalRotulo }, { t: "", s: E.totalRotulo },
+      { f: `SUM(D${PRIM_L}:D${ULT_L})`, s: E.dinheiroTotal },
+      { t: "", s: E.totalRotulo },
+    ]);
+  }
+
+  // ---- aba 2: a situação de cada pessoa ----
+  const COLS_P = ["Nome", "Apelido", "Posição", "Vai tocar", "Isenta", "Forma de pagamento", "Devido (R$)", "Pago (R$)", "Saldo (R$)", "Status"];
+  const PRIM_P = 5;
+  const ULT_P = PRIM_P + inscritos.length - 1;
+  const ordenados = [...inscritos].sort((a, b) => fullName(a).localeCompare(fullName(b), "pt-BR", { sensitivity: "base" }));
+  const abaPessoas = [
+    Object.assign([{ t: `Situação de cada batuqueiro — ${edicaoLabel(ed)}`, s: E.titulo }], { altura: 34 }),
+    Object.assign([{ t: `${inscritos.length} inscrito${inscritos.length === 1 ? "" : "s"} · quem não vai tocar entra isento e sem cobrança · "Saldo" em branco é de quem ainda não escolheu a forma de pagamento · gerado em ${dateBR(hojeISO())}`, s: E.subtitulo }], { altura: 20 }),
+    [],
+    Object.assign(COLS_P.map(c => ({ t: c, s: E.cabecalho })), { altura: 26 }),
+  ];
+  ordenados.forEach((p, i) => {
+    const zebra = i % 2 === 1;
+    const texto = zebra ? E.textoZebra : E.texto;
+    const centro = zebra ? E.centroZebra : E.centro;
+    const isenta = isIsento(p);
+    const comPlano = planoValido(p.formaPagamento);
+    const saldo = saldoEmAberto(p);
+    abaPessoas.push([
+      { t: fullName(p), s: texto },
+      { t: apelidoDe(p) || "", s: texto },
+      { t: rotuloDaPosicao((p.posicao || "").trim() || SEM_POSICAO), s: texto },
+      { t: naoVaiTocar(p) ? "Não" : "Sim", s: centro },
+      { t: isenta ? "Sim" : "Não", s: centro },
+      { t: isenta ? (isentoMotivo(p) || "isenta") : (comPlano ? PLANOS[p.formaPagamento].label : "Ainda não escolheu"), s: texto },
+      // Isento não tem valor devido, e zero aqui seria lido como "já quitou".
+      isenta ? { t: "—", s: centro } : (comPlano ? { n: numero(totalDevido(p)), s: E.dinheiro } : { t: "—", s: centro }),
+      { n: numero(totalPago(p)), s: E.dinheiro },
+      saldo === null ? { t: "", s: centro } : { n: numero(saldo), s: E.dinheiro },
+      { t: paymentStatus(p).label, s: centro },
+    ]);
+  });
+  abaPessoas.push([
+    { t: "Total", s: E.totalRotulo }, { t: "", s: E.totalRotulo }, { t: "", s: E.totalRotulo },
+    { t: "", s: E.totalRotulo }, { t: "", s: E.totalRotulo }, { t: "", s: E.totalRotulo },
+    { f: `SUM(G${PRIM_P}:G${ULT_P})`, s: E.dinheiroTotal },
+    { f: `SUM(H${PRIM_P}:H${ULT_P})`, s: E.dinheiroTotal },
+    { f: `SUM(I${PRIM_P}:I${ULT_P})`, s: E.dinheiroTotal },
+    { t: "", s: E.totalRotulo },
+  ]);
+
+  // ---- aba 3: o carnaval inteiro, só em fórmulas ----
+  const faixaP = letra => `'Por pessoa'!$${letra}$${PRIM_P}:$${letra}$${ULT_P}`;
+  const resumo = [
+    Object.assign([{ t: `Resumo — ${edicaoLabel(ed)}`, s: E.titulo }], { altura: 34 }),
+    Object.assign([{ t: 'Tudo aqui é fórmula sobre as outras duas abas. Corrigiu um valor lá, este resumo acompanha.', s: E.subtitulo }], { altura: 20 }),
+    [],
+    Object.assign([{ t: "Pessoas", s: E.cabecalho }, { t: "Quantas", s: E.cabecalho }, { t: "Valor (R$)", s: E.cabecalho }], { altura: 26 }),
+    [{ t: "Inscritos no carnaval", s: E.texto }, { f: `COUNTA(${faixaP("A")})`, s: E.numero }, { t: "", s: E.texto }],
+    [{ t: "Vão desfilar", s: E.texto }, { f: `COUNTIF(${faixaP("D")},"Sim")`, s: E.numero }, { t: "", s: E.texto }],
+    [{ t: "Isentos de anuidade", s: E.texto }, { f: `COUNTIF(${faixaP("E")},"Sim")`, s: E.numero }, { t: "", s: E.texto }],
+    [],
+    Object.assign([{ t: "Dinheiro", s: E.cabecalho }, { t: "Quantas", s: E.cabecalho }, { t: "Valor (R$)", s: E.cabecalho }], { altura: 26 }),
+    [{ t: "Total devido pelos pagantes", s: E.texto }, { t: "", s: E.texto }, { f: `SUM(${faixaP("G")})`, s: E.dinheiro }],
+    [{ t: "Arrecadado", s: E.texto }, { t: "", s: E.texto }, { f: `SUM(${faixaP("H")})`, s: E.dinheiro }],
+    [{ t: "Ainda a receber", s: E.texto }, { t: "", s: E.texto }, { f: `SUM(${faixaP("I")})`, s: E.dinheiro }],
+    [{ t: "Soma dos lançamentos (confere com o arrecadado)", s: E.texto }, { f: `COUNTA('Pagamentos'!$A$${PRIM_L}:$A$${ULT_L})`, s: E.numero }, { f: `SUM('Pagamentos'!$D$${PRIM_L}:$D$${ULT_L})`, s: E.dinheiro }],
+    [],
+    Object.assign([{ t: "Por status", s: E.cabecalho }, { t: "Pessoas", s: E.cabecalho }, { t: "Pago (R$)", s: E.cabecalho }], { altura: 26 }),
+  ];
+  STATUS_ORDEM.forEach(st => {
+    resumo.push([
+      { t: st, s: E.texto },
+      { f: `COUNTIF(${faixaP("J")},"${st}")`, s: E.numero },
+      { f: `SUMIF(${faixaP("J")},"${st}",${faixaP("H")})`, s: E.dinheiro },
+    ]);
+  });
+  resumo.push([]);
+  resumo.push(Object.assign([{ t: "Por forma de pagamento", s: E.cabecalho }, { t: "Pessoas", s: E.cabecalho }, { t: "Pago (R$)", s: E.cabecalho }], { altura: 26 }));
+  Object.values(PLANOS).forEach(pl => {
+    resumo.push([
+      { t: pl.label, s: E.texto },
+      { f: `COUNTIF(${faixaP("F")},"${pl.label}")`, s: E.numero },
+      { f: `SUMIF(${faixaP("F")},"${pl.label}",${faixaP("H")})`, s: E.dinheiro },
+    ]);
+  });
+  resumo.push([
+    { t: "Ainda não escolheu", s: E.texto },
+    { f: `COUNTIF(${faixaP("F")},"Ainda não escolheu")`, s: E.numero },
+    { f: `SUMIF(${faixaP("F")},"Ainda não escolheu",${faixaP("H")})`, s: E.dinheiro },
+  ]);
+
+  baixarArquivo(`pagamentos-${(ed && ed.id) || "carnaval"}.xlsx`, montarXLSX([
+    { nome: "Pagamentos", larguras: [12, 28, 28, 14, 14], congelarEm: 4,
+      autofiltro: `A4:E${ULT_L}`, merges: ["A1:E1", "A2:E2"], linhas: abaLancamentos },
+    { nome: "Por pessoa", larguras: [26, 18, 18, 10, 9, 22, 13, 13, 13, 12], congelarEm: 4,
+      autofiltro: `A4:J${ULT_P}`, merges: ["A1:J1", "A2:J2"], linhas: abaPessoas },
+    { nome: "Resumo", larguras: [44, 12, 16], merges: ["A1:C1", "A2:C2"], linhas: resumo },
+  ]));
+  showToast(`Planilha baixada: ${lancamentos.length} lançamento${lancamentos.length === 1 ? "" : "s"} e ${inscritos.length} pessoa${inscritos.length === 1 ? "" : "s"}.`);
+}
+
 function exportarPresencaXLSX() {
   const ed = edicaoCtx();
   // Mesma régua da tela: só ensaio que já aconteceu e tem presença anotada.
@@ -5608,8 +5762,13 @@ function viewAdminRelatorio() {
     <p><button class="link-btn" id="btn-back-admin5">← Voltar para o painel admin</button></p>
     ${bannerEdicao(ed)}
     <div class="card">
-      <h2>Relatório geral de pagamentos — ${esc(edicaoLabel(ed))}</h2>
-      <p class="card-sub">Visão completa — só o organizador vê os pagamentos de todos</p>
+      <div class="card-head">
+        <div>
+          <h2>Relatório geral de pagamentos — ${esc(edicaoLabel(ed))}</h2>
+          <p class="card-sub" style="margin-bottom:0">Visão completa — só o organizador vê os pagamentos de todos</p>
+        </div>
+        <button class="btn-secondary btn-sm" id="btn-exportar-relatorio" title="Baixa três abas: lançamento a lançamento, a situação de cada pessoa e um resumo em fórmulas. O filtro da tela não muda a planilha.">Baixar Excel (.xlsx)</button>
+      </div>
       <div class="filter-row">
         ${filtroMulti("relatorioFiltroStatus", "Status", opcStatus, "Todos os status")}
         ${filtroMulti("relatorioFiltroPosicao", "Posição", opcPosicao, "Todas as posições")}
@@ -8080,6 +8239,7 @@ function wireEvents() {
   });
 
   on("#btn-exportar-presenca-xlsx", "click", exportarPresencaXLSX);
+  on("#btn-exportar-relatorio", "click", exportarRelatorioXLSX);
   on("#presenca-limpar-filtros", "click", () => {
     session.presencaFiltro = []; session.presencaEnsaioFiltro = []; session.multiAberto = null;
     render();
