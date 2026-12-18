@@ -2506,19 +2506,32 @@ async function main() {
     ok('Toggle de presença da Duda virou "on" após clique de Ana', cls.includes('on'));
   }
 
-  console.log('\n== 18. Linha de total de presentes por ensaio, no rodapé da tabela ==');
+  console.log('\n== 18. Total de presentes por ensaio, em bloco próprio ==');
+  // O total saiu do rodapé da tabela de marcação: a tabela passou a mostrar um
+  // ensaio por vez, e o número que interessa é a comparação ENTRE os ensaios.
   html = await appHtml(page);
-  ok('Aparece a linha "Total presentes"', html.includes('Total presentes'));
-  ok('Total do ensaio marcado mostra 1 presente de 4 pessoas', html.includes('1/4'));
-  ok('Mostra quantas pessoas estão no filtro atual (4, sem filtro)', html.includes('4 pessoas no filtro'));
+  ok('Existe o bloco de totais por ensaio', html.includes('Total de presentes, ensaio a ensaio'));
+  const totaisPorEnsaio = await page.evaluate(() =>
+    [...document.querySelectorAll('#presenca-totais-tbody tr')].map(tr =>
+      [...tr.querySelectorAll('td')].map(td => td.textContent.trim())));
+  ok('Com uma linha para cada ensaio da temporada, não só a data escolhida',
+     totaisPorEnsaio.length === 3);
+  ok('O ensaio marcado mostra 1 presente de 4 pessoas',
+     totaisPorEnsaio.some(l => l[1] === '1' && l[2] === '4'));
+  ok('E o percentual correspondente', totaisPorEnsaio.some(l => l[3] === '25%'));
 
-  console.log('\n== 19. Filtro de presença por posição e por ensaio ==');
+  console.log('\n== 19. Filtro de presença por posição e escolha do ensaio ==');
   await marcarMulti('presencaFiltro', 'Repique');
   await fecharMulti();
   html = await appHtml(page);
   ok('Filtro por posição (Repique) mostra só Duda', html.includes('Duda Reis') && !html.includes('Bruno Costa'));
-  ok('Total recalcula com o filtro: 1 de 1 pessoa', html.includes('1/1'));
-  ok('Contagem de pessoas no filtro atualiza para 1', html.includes('1 pessoa no filtro'));
+  const totaisFiltrados = await page.evaluate(() =>
+    [...document.querySelectorAll('#presenca-totais-tbody tr')].map(tr =>
+      [...tr.querySelectorAll('td')].map(td => td.textContent.trim())));
+  ok('O total por ensaio recalcula com o filtro: 1 de 1 pessoa',
+     totaisFiltrados.some(l => l[1] === '1' && l[2] === '1'));
+  ok('E o bloco de totais diz quantas pessoas entraram na conta',
+     html.includes('1 pessoa no filtro'));
 
   // mais de um naipe ao mesmo tempo
   await marcarMulti('presencaFiltro', 'Voz');
@@ -2528,23 +2541,69 @@ async function main() {
      html.includes('Duda Reis') && html.includes('Carla Dias') && !html.includes('Bruno Costa'));
   ok('E o total acompanha os dois', html.includes('2 pessoas no filtro'));
 
-  // o filtro de ensaio escolhe quais colunas aparecem
   await page.click('#presenca-limpar-filtros');
   await page.waitForTimeout(400);
-  const colunasAntes = await page.evaluate(() => {
+
+  // A tabela de marcação mostra UM ensaio por vez: com a temporada inteira
+  // lado a lado era preciso rolar para o lado, e cada clique em presença
+  // devolvia a rolagem para o começo.
+  // só a PRIMEIRA tabela do cartão: a segunda é o bloco de totais por ensaio
+  const colunasDaTabela = () => page.evaluate(() => {
     const h = [...document.querySelectorAll('h2')].find(x => x.textContent.includes('Presença em ensaios'));
-    return h.closest('.card').querySelectorAll('thead th').length;
+    const tabela = h.closest('.card').querySelector('.table-scroll table');
+    return [...tabela.querySelectorAll('thead th')].map(t => t.textContent.trim());
   });
-  const idEnsaioParaColuna = await page.evaluate(() => Object.keys(window.__mock.dumpStore()['edicoes/2027-1/ensaios'])[0]);
-  await marcarMulti('presencaEnsaioFiltro', idEnsaioParaColuna);
-  await fecharMulti();
-  const colunasDepois = await page.evaluate(() => {
+  ok('A tabela de presença abre com um ensaio só', (await colunasDaTabela()).length === 3);
+  const ensaiosOrdenados = await page.evaluate(() => {
+    const es = window.__mock.dumpStore()['edicoes/2027-1/ensaios'];
+    return Object.entries(es).map(([id, e]) => ({ id, data: e.data })).sort((a, b) => a.data.localeCompare(b.data));
+  });
+  const hojeIso = new Date().toISOString().slice(0, 10);
+  const realizados = ensaiosOrdenados.filter(e => e.data <= hojeIso);
+  ok('E o ensaio que ela escolhe sozinha é o mais recente já realizado',
+     (await page.locator('#presenca-ensaio').inputValue()) === realizados[realizados.length - 1].id);
+  const outro = ensaiosOrdenados.find(e => e.id !== realizados[realizados.length - 1].id);
+  await page.selectOption('#presenca-ensaio', outro.id);
+  await page.waitForTimeout(500);
+  const cabecalhoOutro = await colunasDaTabela();
+  ok('Trocar a data troca a coluna da tabela', cabecalhoOutro.length === 3);
+  ok('E a escolha continua marcada no seletor depois do redesenho',
+     (await page.locator('#presenca-ensaio').inputValue()) === outro.id);
+  ok('O bloco de totais continua com todos os ensaios',
+     (await page.evaluate(() => document.querySelectorAll('#presenca-totais-tbody tr').length)) === 3);
+  await page.selectOption('#presenca-ensaio', 'todos');
+  await page.waitForTimeout(500);
+  ok('Quem quiser a tabela larga ainda pode pedir todos os ensaios',
+     (await colunasDaTabela()).length === 5);
+  await page.selectOption('#presenca-ensaio', realizados[realizados.length - 1].id);
+  await page.waitForTimeout(500);
+
+  // A rolagem das tabelas sobrevive ao redesenho. Era a queixa de origem:
+  // marcar presença jogava a barra de volta para o começo.
+  // tela estreita e tabela larga, para haver rolagem de verdade para preservar
+  await page.setViewportSize({ width: 480, height: 800 });
+  await page.selectOption('#presenca-ensaio', 'todos');
+  await page.waitForTimeout(600);
+  const rolagemMantida = await page.evaluate(async () => {
     const h = [...document.querySelectorAll('h2')].find(x => x.textContent.includes('Presença em ensaios'));
-    return h.closest('.card').querySelectorAll('thead th').length;
+    const caixa = h.closest('.card').querySelector('.table-scroll');
+    caixa.scrollLeft = 60;
+    const antes = caixa.scrollLeft;
+    if (!antes) return { pulado: true };
+    // força um redesenho igual ao que acontece ao marcar presença
+    const fb = await import('./firebase-init.mock.js');
+    await fb.setDoc(fb.doc(fb.db, 'edicoes', '2027-1', 'config', 'loja'), { aberta: false }, { merge: true });
+    await new Promise(r => setTimeout(r, 700));
+    const depois = [...document.querySelectorAll('h2')].find(x => x.textContent.includes('Presença em ensaios'))
+      .closest('.card').querySelector('.table-scroll');
+    return { antes, left: depois.scrollLeft };
   });
-  ok('Escolher um ensaio deixa só a coluna dele', colunasDepois === 3 && colunasAntes > 3);
-  await page.click('#presenca-limpar-filtros');
+  ok('A rolagem da tabela não volta ao começo quando a tela se redesenha',
+     !rolagemMantida.pulado && rolagemMantida.left === rolagemMantida.antes);
+  await page.setViewportSize({ width: 1280, height: 900 });
   await page.waitForTimeout(400);
+  await page.selectOption('#presenca-ensaio', realizados[realizados.length - 1].id);
+  await page.waitForTimeout(500);
 
   console.log('\n== 19a. Presença por naipe: percentual, universo e exportação ==');
   // A conta que decide conversa de naipe. O universo é quem respondeu que VAI

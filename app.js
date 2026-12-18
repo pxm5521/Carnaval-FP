@@ -227,6 +227,10 @@ const session = {
   addPayOpenFor: null,
   presencaFiltro: [],
   presencaEnsaioFiltro: [],
+  /* Qual ensaio está na tela da presença: o id de um ensaio ou "todos". Vazio
+     quer dizer "ainda não escolhi", e a tela abre no ensaio mais recente que já
+     aconteceu — é esse que quem entra quer ver. */
+  presencaEnsaioSel: "",
   adminPessoasFiltro: [],
   relatorioFiltroStatus: [],
   relatorioFiltroPosicao: [],
@@ -580,6 +584,7 @@ function limparEstadoDeSessao() {
     addPayOpenFor: null,
     presencaFiltro: [],
     presencaEnsaioFiltro: [],
+    presencaEnsaioSel: "",
     adminPessoasFiltro: [],
     relatorioFiltroStatus: [],
     relatorioFiltroPosicao: [],
@@ -871,6 +876,7 @@ function limparEstadoDaEdicao() {
   // de cadastros vazia, com o seletor exibindo "Todos"/"Todas" — ou seja,
   // mentindo sobre o próprio estado, e sem disparar change ao reselecionar.
   session.presencaEnsaioFiltro = [];
+  session.presencaEnsaioSel = "";
   session.presencaFiltro = [];
   session.adminPessoasFiltro = [];
   session.relatorioFiltroPosicao = [];
@@ -1462,11 +1468,19 @@ function fotografarFormularios() {
     visibilidade.push({ id: el.id, display: el.style.display });
   });
 
+  // Rolagem das tabelas largas. render() troca o HTML inteiro, e as tabelas
+  // nascem no começo: quem tinha rolado para o lado (ou para baixo) para
+  // marcar alguma coisa voltava ao início a cada clique. Guardadas por ordem
+  // de aparição, que é estável dentro da mesma tela.
+  const rolagens = [...app.querySelectorAll(".table-scroll")]
+    .map((el, i) => ({ i, left: el.scrollLeft, top: el.scrollTop }))
+    .filter(r => r.left || r.top);
+
   const ativo = document.activeElement;
   const foco = ativo && app.contains(ativo) ? seletorDoCampo(ativo) : null;
   let selInicio = null, selFim = null;
   if (foco && typeof ativo.selectionStart === "number") { selInicio = ativo.selectionStart; selFim = ativo.selectionEnd; }
-  return { valores, pills, visibilidade, foco, selInicio, selFim, edicao: domDaEdicao };
+  return { valores, pills, visibilidade, rolagens, foco, selInicio, selFim, edicao: domDaEdicao };
 }
 
 function restaurarFormularios(foto) {
@@ -1497,6 +1511,15 @@ function restaurarFormularios(foto) {
     const el = document.getElementById(id);
     if (el && app.contains(el)) el.style.display = display;
   });
+  if (foto.rolagens && foto.rolagens.length) {
+    const caixas = [...app.querySelectorAll(".table-scroll")];
+    foto.rolagens.forEach(({ i, left, top }) => {
+      const el = caixas[i];
+      if (!el) return;
+      el.scrollLeft = left;
+      el.scrollTop = top;
+    });
+  }
   if (!foto.foco) return;
   let alvo;
   try { alvo = app.querySelector(foto.foco); } catch { return; }
@@ -2062,6 +2085,22 @@ function faixaVideos() {
     </div>`;
 }
 
+/* Qual ensaio a tela da presença está mostrando. Sem escolha feita, abre no
+   mais recente que já aconteceu (é o que acabou de ser marcado na chamada); não
+   havendo nenhum realizado, no primeiro que vem pela frente. Escolha que aponta
+   para ensaio apagado é descartada, em vez de deixar a tabela vazia com o
+   seletor dizendo outra coisa. */
+function escolhaDeEnsaioDaPresenca() {
+  if (!ensaiosCache.length) return "todos";
+  const escolha = session.presencaEnsaioSel;
+  if (escolha === "todos") return "todos";
+  if (escolha && ensaiosCache.some(e => e.id === escolha)) return escolha;
+  const hoje = hojeISO();
+  const realizados = ensaiosCache.filter(e => (e.data || "") <= hoje);
+  const alvo = realizados.length ? realizados[realizados.length - 1] : ensaiosCache[0];
+  return alvo.id;
+}
+
 function viewBatuqueiro() {
   const u = perfilMesclado();
   const ed = edicaoCtx();
@@ -2069,9 +2108,13 @@ function viewBatuqueiro() {
   // removida) esvaziava a tela enquanto o seletor exibia "Todos" — o filtro
   // mentia sobre o próprio estado, e reselecionar "Todos" nem disparava change.
   limparFiltroInvalido("presencaEnsaioFiltro", ensaiosCache.map(e => e.id));
-  const ensaios = filtroAtivo("presencaEnsaioFiltro")
-    ? ensaiosCache.filter(e => passaNoFiltro("presencaEnsaioFiltro", e.id))
-    : ensaiosCache;
+  /* A tabela mostra UM ensaio por vez. Com a temporada inteira lado a lado,
+     ver a data de hoje exigia rolar a tabela para o lado — e, como marcar
+     presença redesenha a tela, a rolagem voltava ao começo a cada clique. */
+  const ensaioEscolhido = escolhaDeEnsaioDaPresenca();
+  const ensaios = ensaioEscolhido === "todos"
+    ? ensaiosCache
+    : ensaiosCache.filter(e => e.id === ensaioEscolhido);
   // Quem avisou que não vai tocar não vai a ensaio: fora da tabela de presença.
   const todos = vaoTocarNaEdicao();
   limparFiltroInvalido("presencaFiltro", valoresExistentes(todos, p => (p.posicao || "").trim() || SEM_POSICAO));
@@ -2079,9 +2122,7 @@ function viewBatuqueiro() {
   // a oferecer só os naipes que têm alguém com presença marcada nele; escolhido
   // um naipe, a lista de ensaios encolhe do mesmo jeito.
   const temPresencaNoEnsaio = (p, eid) => !!(presencasCache[p.id] && presencasCache[p.id][eid]);
-  const pessoasParaOpcoes = filtroAtivo("presencaEnsaioFiltro")
-    ? todos.filter(p => ensaios.some(e => temPresencaNoEnsaio(p, e.id)))
-    : todos;
+  const pessoasParaOpcoes = todos;
   const opcPresencaPosicao = [...new Set([
     ...valoresExistentes(pessoasParaOpcoes, p => (p.posicao || "").trim() || SEM_POSICAO),
     ...listaDeFiltro("presencaFiltro"),
@@ -2089,14 +2130,6 @@ function viewBatuqueiro() {
     valor: v, rotulo: rotuloDaPosicao(v),
     qtd: pessoasParaOpcoes.filter(p => ((p.posicao || "").trim() || SEM_POSICAO) === v).length,
   })).sort((a, b) => a.rotulo.localeCompare(b.rotulo, "pt-BR", { sensitivity: "base" }));
-  const ensaiosParaOpcoes = filtroAtivo("presencaFiltro")
-    ? ensaiosCache.filter(e => todos.some(p => passaNoFiltro("presencaFiltro", (p.posicao || "").trim() || SEM_POSICAO) && temPresencaNoEnsaio(p, e.id)))
-    : ensaiosCache;
-  const opcPresencaEnsaio = [...new Set([...ensaiosParaOpcoes.map(e => e.id), ...listaDeFiltro("presencaEnsaioFiltro")])]
-    .map(id => {
-      const e = ensaiosCache.find(x => x.id === id);
-      return { valor: id, rotulo: e ? ensaioLabel(e) : id, qtd: todos.filter(p => temPresencaNoEnsaio(p, id)).length };
-    });
   const editavel = edicaoEditavel(ed);
 
   return `
@@ -2144,8 +2177,14 @@ function viewBatuqueiro() {
       </div>
       <div class="filter-row">
         ${filtroMulti("presencaFiltro", "Filtrar por posição", opcPresencaPosicao, "Todas as posições")}
-        ${filtroMulti("presencaEnsaioFiltro", "Filtrar por ensaio", opcPresencaEnsaio, "Todos os ensaios")}
-        ${(filtroAtivo("presencaFiltro") || filtroAtivo("presencaEnsaioFiltro")) ? `<div class="multi"><label>&nbsp;</label><button class="btn-ghost btn-sm" id="presenca-limpar-filtros">Limpar filtros</button></div>` : ""}
+        <div class="multi">
+          <label for="presenca-ensaio">Ensaio</label>
+          <select id="presenca-ensaio">
+            ${ensaiosCache.map(e => `<option value="${e.id}" ${e.id === ensaioEscolhido ? "selected" : ""}>${esc(ensaioLabel(e))}${(e.data || "") <= hojeISO() ? "" : " (ainda vem)"}</option>`).join("")}
+            <option value="todos" ${ensaioEscolhido === "todos" ? "selected" : ""}>Todos os ensaios (tabela larga)</option>
+          </select>
+        </div>
+        ${filtroAtivo("presencaFiltro") ? `<div class="multi"><label>&nbsp;</label><button class="btn-ghost btn-sm" id="presenca-limpar-filtros">Limpar filtros</button></div>` : ""}
       </div>
       ${ensaiosCache.length === 0 ? `<div class="hint">Nenhum ensaio cadastrado ainda.</div>` : (() => {
         const pessoasFiltradas = todos.filter(p => passaNoFiltro("presencaFiltro", (p.posicao || "").trim() || SEM_POSICAO));
@@ -2168,20 +2207,48 @@ function viewBatuqueiro() {
                 }).join("")}
               </tr>`).join("") || `<tr><td colspan="${2 + ensaios.length}" class="hint">Ninguém encontrado com esse filtro.</td></tr>`}
           </tbody>
-          ${pessoasFiltradas.length > 0 ? `
-          <tfoot>
-            <tr class="presenca-total-row">
-              <td class="name-cell">Total presentes</td>
-              <td>${pessoasFiltradas.length} pessoa${pessoasFiltradas.length === 1 ? "" : "s"} no filtro</td>
-              ${ensaios.map(e => {
-                const presentes = pessoasFiltradas.filter(p => presencasCache[p.id] && presencasCache[p.id][e.id]).length;
-                return `<td>${presentes}/${pessoasFiltradas.length}</td>`;
-              }).join("")}
-            </tr>
-          </tfoot>` : ""}
         </table>
       </div>
-      <div class="legend"><span><i style="background:var(--good)"></i>Presente</span><span><i style="background:var(--critical)"></i>Ausente</span></div>`;
+      <div class="legend"><span><i style="background:var(--good)"></i>Presente</span><span><i style="background:var(--critical)"></i>Ausente</span></div>
+
+      <!-- Os totais ficam FORA da tabela de marcação, e sempre com a temporada
+           inteira: o número que interessa é a comparação entre os ensaios, e ele
+           sumia junto com as colunas quando a tela passou a mostrar uma data. -->
+      <h3 style="margin-top:20px;">Total de presentes, ensaio a ensaio</h3>
+      <p class="hint" style="margin-top:0;">A conta acompanha o filtro de posição${filtroAtivo("presencaFiltro") ? ` (${pessoasFiltradas.length} pessoa${pessoasFiltradas.length === 1 ? "" : "s"} no filtro)` : ""}, mas não a data escolhida acima — aqui estão todos os ensaios.</p>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Ensaio</th><th class="center">Presentes</th><th class="center">Do total</th><th class="center">%</th></tr></thead>
+          <tbody id="presenca-totais-tbody">
+            ${ensaiosCache.map(e => {
+              const presentes = pessoasFiltradas.filter(p => presencasCache[p.id] && presencasCache[p.id][e.id]).length;
+              const pct = pessoasFiltradas.length ? Math.round((presentes / pessoasFiltradas.length) * 100) : 0;
+              const vindouro = (e.data || "") > hojeISO();
+              return `<tr class="${e.id === ensaioEscolhido ? "me" : ""}">
+                <td class="name-cell">${esc(ensaioLabel(e))}${vindouro ? ' <span class="muted-sm">(ainda vem)</span>' : ""}</td>
+                <td class="center"><b>${presentes}</b></td>
+                <td class="center">${pessoasFiltradas.length}</td>
+                <td class="center">${vindouro && presentes === 0 ? "—" : `${pct}%`}</td>
+              </tr>`;
+            }).join("")}
+          </tbody>
+          ${ensaiosJaRealizados().length ? `<tfoot><tr class="presenca-total-row">
+            <td class="name-cell">Média dos ensaios já realizados</td>
+            <td class="center"><b>${(() => {
+              const feitos = ensaiosJaRealizados();
+              const soma = feitos.reduce((t, e) => t + pessoasFiltradas.filter(p => presencasCache[p.id] && presencasCache[p.id][e.id]).length, 0);
+              return feitos.length ? Math.round(soma / feitos.length) : 0;
+            })()}</b></td>
+            <td class="center">${pessoasFiltradas.length}</td>
+            <td class="center">${(() => {
+              const feitos = ensaiosJaRealizados();
+              const soma = feitos.reduce((t, e) => t + pessoasFiltradas.filter(p => presencasCache[p.id] && presencasCache[p.id][e.id]).length, 0);
+              const base = feitos.length * pessoasFiltradas.length;
+              return base ? `${Math.round((soma / base) * 100)}%` : "—";
+            })()}</td>
+          </tr></tfoot>` : ""}
+        </table>
+      </div>`;
       })()}
     </div>
 
@@ -8240,8 +8307,9 @@ function wireEvents() {
 
   on("#btn-exportar-presenca-xlsx", "click", exportarPresencaXLSX);
   on("#btn-exportar-relatorio", "click", exportarRelatorioXLSX);
+  on("#presenca-ensaio", "change", e => { session.presencaEnsaioSel = e.target.value; render(); });
   on("#presenca-limpar-filtros", "click", () => {
-    session.presencaFiltro = []; session.presencaEnsaioFiltro = []; session.multiAberto = null;
+    session.presencaFiltro = []; session.presencaEnsaioFiltro = []; session.presencaEnsaioSel = ""; session.multiAberto = null;
     render();
   });
 

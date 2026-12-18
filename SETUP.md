@@ -291,6 +291,12 @@ No Windows, **Agendador de Tarefas** → Criar Tarefa Básica → semanal → In
 
 **Uma pessoa pode ver os pagamentos de outra?** Um batuqueiro comum, não — só os próprios. A organização vê os de todos, porque é quem confere cada Pix no extrato do bloco e responde pela conta. Em **Cadastros → Editar**, há um bloco "Pagamentos" com os comprovantes daquela pessoa, que só carregam quando você clica em "Ver pagamentos".
 
+**Como funciona a tela de presença?** A tabela mostra **um ensaio por vez**, escolhido no seletor **Ensaio**. Ela abre no ensaio mais recente que já aconteceu — o que acabou de ser chamado — e dá para trocar a data a qualquer momento. Quem precisar da matriz inteira escolhe "Todos os ensaios (tabela larga)" no fim da lista.
+
+Isso substituiu a tabela com a temporada inteira lado a lado: para alcançar a data do dia era preciso rolar para o lado e, como marcar presença redesenha a tela, a rolagem voltava ao começo a cada SIM/NÃO. Além da coluna única, a rolagem de qualquer tabela do site agora é preservada quando a tela se redesenha.
+
+O **total de presentes** saiu do rodapé da tabela e virou um bloco próprio, logo abaixo: uma linha por ensaio da temporada, com presentes, total de pessoas e percentual, mais a média dos ensaios já realizados. Ele não depende da data escolhida — é a comparação entre os ensaios que interessa ali. O filtro de posição, esse sim, vale para os dois.
+
 **Quem pode marcar presença nos ensaios?** Só admins e quem recebeu esse acesso individualmente. Todo mundo vê a tabela de presença de todos os ensaios (como uma "lista de chamada" coletiva, só para consulta), mas só marca SIM/NÃO quem tiver permissão. Para dar esse acesso a alguém que não é admin: painel admin → Cadastros → editar a pessoa → marcar "Pode marcar presença nos ensaios (de qualquer batuqueiro) sem ser admin".
 
 **Como vejo que naipe está faltando aos ensaios?** Logo abaixo da tabela de presença há o quadro **"Presença por naipe"**, em **duas tabelas**: uma com os **naipes de percussão** — a presença da bateria tocando, que é o número que interessa — e outra com **apoio, voz e outras funções**, que vão a ensaio por motivos diferentes e têm régua própria. Cada tabela traz uma linha por posição, o percentual em cada ensaio, a média, quanto do grupo **nunca foi a nenhum ensaio** e o total do próprio grupo. Não há total misturando os dois. Todo mundo vê o quadro; o botão **"Baixar Excel (.xlsx)"** aparece só para a organização.
